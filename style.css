@@ -1,0 +1,124 @@
+:root{--felt:#191513;--panel:#241e1b;--line:#43372f;--bone:#eadfcb;--dim:#a8998a;--blood:#a8382d;--gold:#d9a441;--w:clamp(100px,9vw,150px)}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--felt);color:var(--bone);font:15px/1.4 "Segoe UI",system-ui,sans-serif;min-height:100vh;display:flex;flex-direction:column}
+h1{font:600 20px/1 Georgia,"Times New Roman",serif;margin:0 12px 0 0}
+h2{font:600 15px/1.2 Georgia,"Times New Roman",serif;margin:0}
+header{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line)}
+header label{color:var(--dim);font-size:13px}
+#score{margin-left:auto;color:var(--dim);font-size:13px}
+button,select{font:inherit;color:var(--bone);background:#332a25;border:1px solid var(--line);border-radius:6px;padding:7px 12px;cursor:pointer}
+button:hover:not(:disabled){background:#43372f}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 290px;flex:1}
+#table{padding:12px 16px;min-width:0}
+aside{background:var(--panel);border-left:1px solid var(--line);padding:12px}
+aside,#info,#dock,#more{display:flex;flex-direction:column;gap:10px}
+#picks{display:flex;flex-wrap:wrap;gap:10px 14px}
+#filters{display:none}
+#scene{margin:0 0 10px;color:var(--dim)}
+#scene b{color:var(--bone);font-weight:600}
+.card{position:relative;isolation:isolate;width:var(--w);aspect-ratio:488/680;border-radius:5px;padding:0;border:0;background:#3a302a;overflow:hidden;display:block;text-align:left;flex:none}
+.card img{width:100%;height:100%;display:block}
+.card .nm{position:absolute;inset:0;padding:6px;font-size:12px;z-index:0}
+.card img{position:relative;z-index:1}
+.card.ok{box-shadow:0 0 0 2px var(--gold)}
+picture{display:contents}
+#board{display:flex;flex-wrap:wrap;gap:10px;min-height:120px;padding-bottom:12px;--w:86px}
+#board .card.tap{transform:rotate(9deg);opacity:.45}
+#board .cmd{border-left:1px solid var(--line);padding-left:10px;margin-left:4px}
+/* over the art: the artist line at the bottom must stay readable */
+.tag{position:absolute;z-index:2;left:4px;bottom:46%;background:#000c;color:#fff;border-radius:4px;padding:1px 6px;font-size:12px}
+.zonehead{display:flex;gap:12px;align-items:baseline;border-top:1px solid var(--line);padding:10px 0 8px;color:var(--dim);font-size:13px;flex-wrap:wrap}
+.zonehead h2{color:var(--bone)}
+.zonehead button{padding:2px 9px;font-size:13px}
+#hand,#grave{display:flex;flex-wrap:wrap;gap:10px}
+.pile h3{width:var(--w);font-size:12px;font-weight:400;color:var(--dim);margin:0 0 4px}
+.pile .card+.card{margin-top:calc(var(--w)*-1.18)}
+/* the card under the mouse opens up: the cards below it slide down */
+@media(hover:hover) and (min-width:821px){.pile .card:hover~.card{transform:translateY(calc(var(--w)*.6))}.pile .card:hover{outline:2px solid var(--bone);outline-offset:1px}}
+@media(min-width:821px){.pile .card:focus-visible~.card{transform:translateY(calc(var(--w)*.6))}}
+#opps{display:flex;gap:6px}
+#opps div{flex:1;border:1px solid var(--line);border-radius:6px;padding:5px;text-align:center;font-size:12px;color:var(--dim)}
+#opps b,#stats b{display:block;font-size:19px;color:var(--bone);font-variant-numeric:tabular-nums}
+#stats{display:flex;gap:6px;text-align:center;font-size:12px;color:var(--dim)}
+#stats div{flex:1}
+#pool{display:flex;flex-wrap:wrap;gap:5px;align-items:center;min-height:30px;color:var(--dim);font-size:13px}
+.pip{width:26px;height:26px;border-radius:50%;display:inline-block;border:1px solid #0008;vertical-align:middle}
+#stack{border:1px solid var(--line);border-radius:6px;padding:8px;min-height:64px}
+#stack .it{display:flex;gap:8px;align-items:center;padding:4px;border-radius:4px;font-size:13px}
+#stack .it:first-of-type{background:#3a302a}
+#stack .it img{width:44px;height:32px;object-fit:cover;border-radius:3px}
+#stack p{margin:0;color:var(--dim);font-size:13px}
+#acts{display:flex;flex-direction:column;gap:6px}
+#acts button{background:var(--gold);border-color:var(--gold);color:#201606;font-weight:600}
+#acts button:hover{background:#e8b859}
+#acts .plain{background:#332a25;color:var(--bone);border-color:var(--line);font-weight:400}
+.tools{display:flex;gap:6px}.tools button{flex:1}
+#giveup{background:var(--blood);border-color:var(--blood)}#giveup:hover{background:#bd4639}
+#answer:empty{display:none}
+#answer{border:1px solid var(--gold);border-radius:6px;padding:10px;max-height:45vh;overflow:auto}
+#answer p{margin:0 0 8px}#answer p:last-child{margin:0}
+#answer .big{font:600 17px/1.25 Georgia,serif}
+#answer button{margin:0 6px 6px 0}
+#answer ol{padding-left:22px;margin:6px 0}
+#acts p{margin:0}
+#log{padding-left:24px;color:var(--dim);font-size:13px}
+#zoom{position:fixed;width:300px;border-radius:14px;pointer-events:none;z-index:50;box-shadow:0 12px 40px #000c}
+#toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--bone);color:#201606;padding:10px 16px;border-radius:8px;z-index:60;max-width:90vw}
+dialog{background:var(--panel);color:var(--bone);border:1px solid var(--line);border-radius:10px;max-width:min(860px,94vw);max-height:88vh;padding:18px;overflow:auto}
+dialog::backdrop{background:#000a}
+dialog h2{font-size:18px;margin-bottom:12px}
+.opts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.opts.list{flex-direction:column;align-items:stretch}
+.card.pick{box-shadow:0 0 0 3px var(--gold)}
+dialog .foot{display:flex;gap:8px;justify-content:flex-end;position:sticky;bottom:-18px;background:var(--panel);padding:8px 0}
+footer{padding:10px 16px;color:var(--dim);font-size:11px;border-top:1px solid var(--line)}
+.card{touch-action:manipulation;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+/* phones: one column, cards as strips, the stack and its buttons always at the bottom of the screen */
+@media(max-width:820px){
+header{padding:8px 12px;gap:8px}
+#filters{display:block}
+#picks{display:none;width:100%;order:9}
+#picks.open{display:grid;gap:8px}
+#picks label{display:grid;grid-template-columns:76px 1fr;align-items:center}
+#score{display:none}
+#picks.open~#score{display:block;order:10;width:100%;margin:0}
+#opps span{display:none}
+#new{margin-left:auto}
+main{display:flex;flex-direction:column}
+aside{display:contents}
+#info{flex-direction:row;padding:8px 12px 0;gap:8px}
+#opps,#stats{flex:1;gap:4px}
+#opps div{border:0;padding:0}
+#opps b,#stats b{font-size:16px;line-height:1.2}
+#opps div,#stats div{font-size:11px}
+#table{order:1;padding:8px 12px}
+#scene{margin-bottom:8px;font-size:14px}
+#more{order:2;padding:0 12px 14px}
+#dock{order:3;position:sticky;bottom:0;z-index:20;background:var(--panel);border-top:1px solid var(--line);padding:8px 12px calc(8px + env(safe-area-inset-bottom));gap:6px}
+#dock #pool{min-height:0}
+#dock .pip{width:22px;height:22px}
+#stack{min-height:0;max-height:84px;overflow:auto;padding:4px}
+#stack:not(:has(.it)){display:none}
+#acts button,.tools button{min-height:42px}
+#board{--w:54px;gap:7px;min-height:0;padding-bottom:10px}
+#board .card .nm{font-size:10px;padding:3px}
+#board .cmd{padding-left:7px;margin-left:0}
+#board .tag{font-size:10px;left:2px;padding:0 4px}
+#hand,#grave{display:block;columns:150px;column-gap:8px}
+.pile{display:contents}
+.pile h3{display:none}
+.pile .card,dialog .opts .card{width:100%;aspect-ratio:auto;height:36px;margin:0 0 5px!important;break-inside:avoid;background:#2b2420}
+.pile .card img,dialog .opts .card img{position:absolute;left:0;top:0;width:44px;height:100%;object-fit:cover}
+.pile .card .nm,dialog .opts .card .nm{left:44px;padding:0 6px 0 8px;font-size:13px;line-height:36px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pile .card.ok{box-shadow:inset 0 0 0 1.5px var(--gold)}
+dialog .opts:not(.list):has(.card){display:block;columns:140px;column-gap:8px}
+dialog .opts .card.pick{background:#5a4419}
+dialog{width:94vw;max-height:84vh;padding:14px}
+dialog .foot{bottom:-14px}
+#answer{max-height:none}
+#toast{bottom:auto;top:12px;width:max-content}
+}
+@media(prefers-reduced-motion:no-preference){.card{transition:transform .15s}}
