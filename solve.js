@@ -155,7 +155,7 @@ const remove = (a,n) => {
 };
 function initial(p, lucky=false) {
   // A position met during real play (the app's before-Necropotence boards): the library order is unknown again.
-  if(p.state) {const s=clone(p.state);return Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null,triggers:false,maybe:[],next:null});}
+  if(p.state) {const s=clone(p.state);return Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null,triggers:false,maybe:[],next:null,pool:null});}
   const board = (p.permanents || []).map(x=>x.name);
   const tapped = (p.permanents || []).filter(x=>x.tapped).map(x=>x.name);
   if (p.rograkh) board.push(R);
@@ -172,7 +172,7 @@ function initial(p, lucky=false) {
     board,tapped,sick:[], hand:zone(p.hand), grave:zone(p.graveyard), library:zone(p.library),
     unknown:0, hidden:[], top:[], playable:[], stack:[], mana:mana.sort(),
     ops:(p.opponents?.libraries || [91,91,91]).slice(), hands:(p.opponents?.hands || [7,7,7]).slice(),
-    drew:[0,0,0], lent:[], loan:[], maybe:[], next:null,
+    drew:[0,0,0], lent:[], loan:[], maybe:[], next:null, pool:null,
     storm:p.storm || 0, rog:p.casts?.[0] ?? (p.rograkh_casts || 0), sil:p.casts?.[1] ?? (p.silas_casts || 0), luck:!!p.caverns_luck,
     mantle:p.mantle_on_rograkh ? R : null, chrome:p.chrome_colors || "",fellwar:p.fellwar_colors || "",
     flash:false, rain:false, will:false, win:null, lost:false, random:[], gaps:[], serial:0,
@@ -200,6 +200,27 @@ function tidy(was,s,m) {
       : !["fetch","turn","upkeep","necro","foe"].includes(m.kind);
     if(!calm) {s.maybe.push(s.next);s.next=null;}
   }
+}
+// s.pool = exactly the cards that are now unseen: in the library, or a blank in our hand or graveyard. So once the whole
+// library is milled and no blank is left in hand, every blank in the graveyard gets its name back. Any doubt drops it.
+function track(was,s,m) {
+  const count=(a)=>a.reduce((k,n)=>k+(n===blank),0);
+  let pool=was.pool;
+  if(!pool) {
+    if(was.unknown || !s.unknown || count(was.hand) || count(was.grave)) return;
+    pool=was.library.slice();for(const n of m.take || []) if(pool.includes(n)) remove(pool,n);
+  } else {
+    const n=m.kind==="resolve" && was.unknown===s.unknown+1 && (was.next && !s.next && m.take?.[0]===was.next ? was.next : m.find);
+    if(n && pool.includes(n)) {pool=pool.slice();remove(pool,n);}
+  }
+  const hand=count(s.hand),grave=count(s.grave);
+  s.pool=null;
+  if(s.pact || exile(s) || s.library.length || pool.length!==s.unknown+hand+grave) return;
+  if(s.unknown || hand) {s.pool=pool;return;}
+  if(!grave) return;
+  s.grave=s.grave.filter(n=>n!==blank);
+  for(const n of pool) bury(s,n);
+  s.hidden=[];s.maybe=[];s.next=null;
 }
 const devotion = s => s.board.reduce((v,n)=>v+(token(n)?0:symbols(n).split("U").length-1),0);
 const decked = s => s.ops.every(x=>x===0);
@@ -1179,6 +1200,8 @@ function resolve(s,m) {
   const q=s.stack.pop(), n=q.n;
   if(q.foe) {foeResolve(s,q,m);return;}
   if(q.kind==="discard") {
+    // Its card has a name again but we don't know which: never let a sure line go past this trigger.
+    if(q.pending && n===blank && !s.grave.includes(blank)) {s.lost=true;return;}
     if(q.pending) leaveGrave(s,n);
     return;
   }
@@ -1462,6 +1485,7 @@ function applyMove(state,m) {
   if(s.life<=0) s.lost=true;
   if(s.win && s.extra) s.win=s.extra+": "+s.win;
   if(s.maybe.length || s.next || s.ok) tidy(state,s,m);
+  if(!s.lucky && (state.pool || s.unknown)) track(state,s,m);
   return s;
 }
 function name(m) {
@@ -1864,7 +1888,7 @@ module.exports={bound,frontier};
 };
 mods["./combo"]=function(module,require){"use strict";
 const e=require("./engine");
-const {L,F,B,W,V,X,D,G,R,S}=e;
+const {L,F,B,W,V,X,D,G,R,S,O}=e;
 const wheel=["Wheel of Fortune","Windfall"];
 const total=a=>a.reduce((x,y)=>x+y,0);
 const has=(s,n)=>s.hand.includes(n) || s.playable.includes(n) || e.has(s,B) && s.grave.includes(n);
@@ -1879,6 +1903,104 @@ function lineOf(n) {
 // escape fuel, the selected mana units and the storm allocation. Failure
 // here conveys no information about the existence of a winning line.
 function finish(root,deadline) {
+  const wheels=deckThem(root,deadline);
+  if(wheels && wheels.line.at(-1).kind!=="pass" && wheels.line.length<30) return wheels;
+  const own=oracle(root,deadline);
+  if(!own) return wheels;
+  return wheels && wheels.line.at(-1).kind!=="pass" && wheels.line.length<=own.line.length ? wheels : own;
+}
+// Mill our whole library with Brain Freeze and cast Thassa's Oracle. Oracle is a creature, so outside a main phase it
+// needs Borne Upon a Wind first (Valley Floodcaller doesn't help it). Borne draws, so it comes before the last mill.
+function oracle(root,deadline) {
+  const s=root.s;
+  if(!e.has(s,B) || e.has(s,D) || s.will || s.pact || e.has(s,X) || s.foe?.length || !has(s,F) || !e.size(s) ||
+     !(has(s,O) || e.mayFind(s,O) || s.pool?.includes(O)) || s.stack.some(q=>!e.waits(q)) || !ready(s)) return null;
+  const tops=["Vampiric Tutor","Mystical Tutor","Imperial Seal"],toHand=["Demonic Tutor","Demonic Counsel","Diabolic Intent"];
+  const probe="Gitaxian Probe",keep=new Set([F,L,O,W,probe,...tops,...toHand]);
+  let at;
+  const top=()=>at.s.stack.at(-1),busy=()=>top() && !e.waits(top());
+  const go=m=>{const n=node(at,m);if(n.s.lost || n.s.gaps.length>at.s.gaps.length) return false;at=n;return true;};
+  function settle(find) {
+    for(let i=0;busy() && i<9;i++) {
+      const all=[...e.moves(at.s,true)].filter(m=>m.kind==="resolve" || m.kind==="decline");
+      const m=find && all.some(x=>x.find)?all.find(x=>x.find===find):all[0];
+      if(!m || !go(m)) return false;
+    }
+    return !busy();
+  }
+  // Escape with cards the plan doesn't need. Blanks go late: exiling one loses track of the others.
+  function fuel(m) {
+    if(!m.fuel) return m;
+    const left=at.s.grave.slice();left.splice(left.indexOf(m.n),1);
+    const worth=n=>n===e.blank?5:keep.has(n)?9:0;
+    return {...m,fuel:left.sort((a,b)=>worth(a)-worth(b)).slice(0,3).sort()};
+  }
+  const price=m=>m.pay.reduce((k,c)=>k+(c==="C"?0:c.includes("U")?3:c.includes("B")?2:1),0)+(m.life || 0)*2+(m.sac?4:0);
+  function cast(n,target) {
+    for(let i=0;i<12;i++) {
+      const all=[...e.moves(at.s,true)];
+      const c=all.filter(m=>m.kind==="cast" && m.n===n && (target===undefined || m.target===target)).sort((a,b)=>price(a)-price(b))[0];
+      if(c) return go(fuel(c));
+      if(!has(at.s,n)) return false;
+      const tap=all.find(m=>["tap","treasure","drum","mantle","guide"].includes(m.kind) && (m.life || 0)<at.s.life-1);
+      if(tap) {if(!go(tap)) return false;continue;}
+      const led=all.find(m=>m.kind==="led" && m.c===(tops.includes(n) && n!=="Mystical Tutor" || toHand.includes(n)?"B":"U"));
+      if(led) {if(!go(led)) return false;continue;}
+      const rock=n!==L && all.find(m=>m.kind==="cast" && m.n===L);
+      if(!rock || !go(fuel(rock)) || !settle()) return false;
+    }
+    return false;
+  }
+  function mill() {
+    for(let i=0;i<8 && e.size(at.s);i++) {
+      if(!cast(F,0)) return false;
+      while(top()?.kind==="storm" || top()?.kind==="allocate") {
+        const q=top(),need=Math.ceil(e.size(at.s)/3),self=Math.min(q.count,need);
+        // The last packet named resolves first; what we don't need goes at an opponent.
+        const want=q.count>self?{target:1,copies:q.count-self}:{target:0,copies:self};
+        const m=[...e.moves(at.s,false,{kind:"resolve",n:F,...want})].find(x=>x.target===want.target && x.copies===want.copies);
+        if(!m || !go(m)) return false;
+      }
+      while(e.size(at.s) && busy()) if(!go([...e.moves(at.s,true)].find(m=>m.kind==="resolve"))) return false;
+    }
+    return !e.size(at.s);
+  }
+  // Borne may have drawn Oracle unseen: once LED discards the hand, a full mill shows it either way.
+  function show() {
+    if(has(at.s,O)) return true;
+    if(!at.s.pool || !at.s.hand.includes(e.blank)) return false;
+    if(!e.has(at.s,L)) {const m=[...e.moves(at.s,true)].find(x=>x.kind==="cast" && x.n===L);if(!m || !go(fuel(m)) || !settle()) return false;}
+    const m=[...e.moves(at.s,true)].find(x=>x.kind==="led" && x.c==="U");
+    return !!m && go(m) && has(at.s,O);
+  }
+  const tutor=(t,n)=>has(at.s,t) && cast(t) && settle(n);
+  const plans=[];
+  if(s.main || s.flash) plans.push(()=>true);
+  if(!s.flash) {
+    const borne=()=>cast(W) && settle();
+    if(has(s,W)) {
+      plans.push(borne);
+      for(const t of tops) if(t!=="Mystical Tutor" && has(s,t) && !has(s,O)) plans.push(()=>tutor(t,O) && borne());
+    } else if(e.mayFind(s,W)) {
+      for(const t of toHand) if(has(s,t)) plans.push(()=>tutor(t,W) && borne());
+      for(const t of tops) if(has(s,t) && has(s,probe)) plans.push(()=>tutor(t,W) && cast(probe) && settle() && has(at.s,W) && borne());
+    }
+  }
+  let best=null;
+  for(const plan of plans) {
+    if(performance.now()>deadline) break;
+    at=root;
+    if(!plan() || !mill() || !show()) continue;
+    if(!at.s.flash) {let i=0;while(top() && i++<99) if(!go([...e.moves(at.s,true)].find(m=>m.kind==="resolve"))) break;if(top()) continue;}
+    if(!cast(O)) continue;
+    for(let i=0;i<4 && !at.s.win;i++) if(!go([...e.moves(at.s,true)].find(m=>m.kind==="resolve"))) break;
+    if(!at.s.win?.includes(O)) continue;
+    const line=lineOf(at);
+    if(!best || line.length<best.line.length) best={line};
+  }
+  return best;
+}
+function deckThem(root,deadline) {
   let current=root;
   const find=(filter)=> {
     for(const m of e.moves(current.s,true)) if(filter(m)) return m;
@@ -2074,7 +2196,7 @@ function progress(s,balanced) {
   const wheelReady=wheel.some(n=>cards.includes(n));
   const search=cards.filter(n=>e.tutors.includes(n) && !e.topTutors.includes(n)).length;
   const tutorsOnStack=s.stack.some(q=>e.tutors.includes(q.n) && (q.n!=="Wishclaw Talisman" || q.kind==="wish"));
-  const future=(s.top.some(n=>targets.includes(n)) || targets.includes(s.next)) && cards.some(n=>[W,"Gitaxian Probe",X,"Chromatic Star"].includes(n));
+  const future=(s.top.some(n=>targets.includes(n)) || targets.includes(s.next)) && (cards.some(n=>[W,"Gitaxian Probe",X,"Chromatic Star"].includes(n)) || cards.includes("Jeska's Will") && s.board.some(x=>e.cmd.includes(x)));
   const shortage=targets.some(n=>!isCombo(s,n) && !e.mayFind(s,n));
   const manaHalf=pool.some(c=>c.includes("R"))+pool.some(c=>c.includes("B"))+pool.some(c=>c.includes("U"));
   const keyMana=Number(pool.some(c=>c.includes("B")) && search>0)*6+Number(pool.some(c=>c.includes("R")) && !active)*5;
@@ -2558,9 +2680,9 @@ const rituals=["Dark Ritual","Cabal Ritual","Culling the Weak","Infernal Plunge"
 const rocks=["Sol Ring","Mana Vault","Grim Monolith","Lotus Petal","Mox Opal","Mox Diamond","Mox Amber","Chrome Mox","Arcane Signet",
   "Fellwar Stone","Springleaf Drum","Paradise Mantle","Relic of Legends",...Object.keys(e.talismans)];
 const draws=["Gitaxian Probe","Chromatic Star",X];
-const playable=new Set([B,L,O,W,V,I,A,"Wishclaw Talisman","Simian Spirit Guide",...rituals,...rocks,...draws,...e.tutors.filter(n=>n!=="Gamble")]);
+const playable=new Set([B,L,O,W,V,I,A,J,"Wishclaw Talisman","Simian Spirit Guide",...rituals,...rocks,...draws,...e.tutors.filter(n=>n!=="Gamble")]);
 const has=(s,n)=>s.hand.includes(n) || s.playable.includes(n) || e.graveAccess(s) && s.grave.includes(n);
-const canDraw=s=>[W,...draws].some(n=>has(s,n)) || [X,"Chromatic Star"].some(n=>e.has(s,n));
+const canDraw=s=>has(s,J) && s.board.some(x=>e.cmd.includes(x)) || [W,...draws].some(n=>has(s,n)) || [X,"Chromatic Star"].some(n=>e.has(s,n));
 const ready=s=>s.main || s.flash;
 const colour=x=>x==="C"?0:x.length;
 const quiet=s=>!s.stack.length || e.waits(s.stack.at(-1));
@@ -2780,7 +2902,7 @@ function canonical(s) {
   const sorted=a=>a.slice().sort();
   return JSON.stringify([s.life,s.storm,s.rog,s.sil,s.flash,s.rain,s.will,s.pact,s.owe,s.drew,
     s.future,s.extra,s.main,s.landDrop,s.turn,s.upkeep,s.debt,s.newFetch,
-    s.mantle,s.chrome,s.luck,s.unknown,sorted(s.maybe),s.next,s.ops,s.mana,sorted(s.board),sorted(s.tapped),sorted(s.sick),
+    s.mantle,s.chrome,s.luck,s.unknown,sorted(s.maybe),s.next,s.pool && sorted(s.pool),s.ops,s.mana,sorted(s.board),sorted(s.tapped),sorted(s.sick),
     sorted(s.hand),sorted(s.grave),sorted(s.library),sorted(s.hidden),s.top,sorted(s.playable),s.lent.map(x=>x.n+x.from).sort(),s.loan.map(x=>x.n).sort(),stack,s.foe,s.theirs]);
 }
 function lineOf(node) {
@@ -2831,7 +2953,7 @@ function context(s) {
   const red=s.mana.filter(x=>x.includes("R")).length;
   const fuel=s.grave.length;
   const decked=e.decked(s);
-  const draw=s.hand.some(isDraw) || s.board.some(isDraw) || ends && !!s.extra && s.main && s.life>1 && (e.has(s,N) || e.has(s,D));
+  const draw=available(s,J) && s.board.some(x=>e.cmd.includes(x)) || s.hand.some(isDraw) || s.board.some(isDraw) || ends && !!s.extra && s.main && s.life>1 && (e.has(s,N) || e.has(s,D));
   return {ready,enabled,oracle,empty,combo,freeze,led,blue,black,red,fuel,decked,draw};
 }
 function value(s,n,c) {

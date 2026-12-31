@@ -1,7 +1,7 @@
 (function(root){const module={exports:{}},require=()=>root.NecroEngine;
 "use strict";
 const e=require("./engine");
-const {L,F,B,W,V,X,D,G,R,S}=e;
+const {L,F,B,W,V,X,D,G,R,S,O}=e;
 const wheel=["Wheel of Fortune","Windfall"];
 const total=a=>a.reduce((x,y)=>x+y,0);
 const has=(s,n)=>s.hand.includes(n) || s.playable.includes(n) || e.has(s,B) && s.grave.includes(n);
@@ -16,6 +16,104 @@ function lineOf(n) {
 // escape fuel, the selected mana units and the storm allocation. Failure
 // here conveys no information about the existence of a winning line.
 function finish(root,deadline) {
+  const wheels=deckThem(root,deadline);
+  if(wheels && wheels.line.at(-1).kind!=="pass" && wheels.line.length<30) return wheels;
+  const own=oracle(root,deadline);
+  if(!own) return wheels;
+  return wheels && wheels.line.at(-1).kind!=="pass" && wheels.line.length<=own.line.length ? wheels : own;
+}
+// Mill our whole library with Brain Freeze and cast Thassa's Oracle. Oracle is a creature, so outside a main phase it
+// needs Borne Upon a Wind first (Valley Floodcaller doesn't help it). Borne draws, so it comes before the last mill.
+function oracle(root,deadline) {
+  const s=root.s;
+  if(!e.has(s,B) || e.has(s,D) || s.will || s.pact || e.has(s,X) || s.foe?.length || !has(s,F) || !e.size(s) ||
+     !(has(s,O) || e.mayFind(s,O) || s.pool?.includes(O)) || s.stack.some(q=>!e.waits(q)) || !ready(s)) return null;
+  const tops=["Vampiric Tutor","Mystical Tutor","Imperial Seal"],toHand=["Demonic Tutor","Demonic Counsel","Diabolic Intent"];
+  const probe="Gitaxian Probe",keep=new Set([F,L,O,W,probe,...tops,...toHand]);
+  let at;
+  const top=()=>at.s.stack.at(-1),busy=()=>top() && !e.waits(top());
+  const go=m=>{const n=node(at,m);if(n.s.lost || n.s.gaps.length>at.s.gaps.length) return false;at=n;return true;};
+  function settle(find) {
+    for(let i=0;busy() && i<9;i++) {
+      const all=[...e.moves(at.s,true)].filter(m=>m.kind==="resolve" || m.kind==="decline");
+      const m=find && all.some(x=>x.find)?all.find(x=>x.find===find):all[0];
+      if(!m || !go(m)) return false;
+    }
+    return !busy();
+  }
+  // Escape with cards the plan doesn't need. Blanks go late: exiling one loses track of the others.
+  function fuel(m) {
+    if(!m.fuel) return m;
+    const left=at.s.grave.slice();left.splice(left.indexOf(m.n),1);
+    const worth=n=>n===e.blank?5:keep.has(n)?9:0;
+    return {...m,fuel:left.sort((a,b)=>worth(a)-worth(b)).slice(0,3).sort()};
+  }
+  const price=m=>m.pay.reduce((k,c)=>k+(c==="C"?0:c.includes("U")?3:c.includes("B")?2:1),0)+(m.life || 0)*2+(m.sac?4:0);
+  function cast(n,target) {
+    for(let i=0;i<12;i++) {
+      const all=[...e.moves(at.s,true)];
+      const c=all.filter(m=>m.kind==="cast" && m.n===n && (target===undefined || m.target===target)).sort((a,b)=>price(a)-price(b))[0];
+      if(c) return go(fuel(c));
+      if(!has(at.s,n)) return false;
+      const tap=all.find(m=>["tap","treasure","drum","mantle","guide"].includes(m.kind) && (m.life || 0)<at.s.life-1);
+      if(tap) {if(!go(tap)) return false;continue;}
+      const led=all.find(m=>m.kind==="led" && m.c===(tops.includes(n) && n!=="Mystical Tutor" || toHand.includes(n)?"B":"U"));
+      if(led) {if(!go(led)) return false;continue;}
+      const rock=n!==L && all.find(m=>m.kind==="cast" && m.n===L);
+      if(!rock || !go(fuel(rock)) || !settle()) return false;
+    }
+    return false;
+  }
+  function mill() {
+    for(let i=0;i<8 && e.size(at.s);i++) {
+      if(!cast(F,0)) return false;
+      while(top()?.kind==="storm" || top()?.kind==="allocate") {
+        const q=top(),need=Math.ceil(e.size(at.s)/3),self=Math.min(q.count,need);
+        // The last packet named resolves first; what we don't need goes at an opponent.
+        const want=q.count>self?{target:1,copies:q.count-self}:{target:0,copies:self};
+        const m=[...e.moves(at.s,false,{kind:"resolve",n:F,...want})].find(x=>x.target===want.target && x.copies===want.copies);
+        if(!m || !go(m)) return false;
+      }
+      while(e.size(at.s) && busy()) if(!go([...e.moves(at.s,true)].find(m=>m.kind==="resolve"))) return false;
+    }
+    return !e.size(at.s);
+  }
+  // Borne may have drawn Oracle unseen: once LED discards the hand, a full mill shows it either way.
+  function show() {
+    if(has(at.s,O)) return true;
+    if(!at.s.pool || !at.s.hand.includes(e.blank)) return false;
+    if(!e.has(at.s,L)) {const m=[...e.moves(at.s,true)].find(x=>x.kind==="cast" && x.n===L);if(!m || !go(fuel(m)) || !settle()) return false;}
+    const m=[...e.moves(at.s,true)].find(x=>x.kind==="led" && x.c==="U");
+    return !!m && go(m) && has(at.s,O);
+  }
+  const tutor=(t,n)=>has(at.s,t) && cast(t) && settle(n);
+  const plans=[];
+  if(s.main || s.flash) plans.push(()=>true);
+  if(!s.flash) {
+    const borne=()=>cast(W) && settle();
+    if(has(s,W)) {
+      plans.push(borne);
+      for(const t of tops) if(t!=="Mystical Tutor" && has(s,t) && !has(s,O)) plans.push(()=>tutor(t,O) && borne());
+    } else if(e.mayFind(s,W)) {
+      for(const t of toHand) if(has(s,t)) plans.push(()=>tutor(t,W) && borne());
+      for(const t of tops) if(has(s,t) && has(s,probe)) plans.push(()=>tutor(t,W) && cast(probe) && settle() && has(at.s,W) && borne());
+    }
+  }
+  let best=null;
+  for(const plan of plans) {
+    if(performance.now()>deadline) break;
+    at=root;
+    if(!plan() || !mill() || !show()) continue;
+    if(!at.s.flash) {let i=0;while(top() && i++<99) if(!go([...e.moves(at.s,true)].find(m=>m.kind==="resolve"))) break;if(top()) continue;}
+    if(!cast(O)) continue;
+    for(let i=0;i<4 && !at.s.win;i++) if(!go([...e.moves(at.s,true)].find(m=>m.kind==="resolve"))) break;
+    if(!at.s.win?.includes(O)) continue;
+    const line=lineOf(at);
+    if(!best || line.length<best.line.length) best={line};
+  }
+  return best;
+}
+function deckThem(root,deadline) {
   let current=root;
   const find=(filter)=> {
     for(const m of e.moves(current.s,true)) if(filter(m)) return m;
@@ -211,7 +309,7 @@ function progress(s,balanced) {
   const wheelReady=wheel.some(n=>cards.includes(n));
   const search=cards.filter(n=>e.tutors.includes(n) && !e.topTutors.includes(n)).length;
   const tutorsOnStack=s.stack.some(q=>e.tutors.includes(q.n) && (q.n!=="Wishclaw Talisman" || q.kind==="wish"));
-  const future=(s.top.some(n=>targets.includes(n)) || targets.includes(s.next)) && cards.some(n=>[W,"Gitaxian Probe",X,"Chromatic Star"].includes(n));
+  const future=(s.top.some(n=>targets.includes(n)) || targets.includes(s.next)) && (cards.some(n=>[W,"Gitaxian Probe",X,"Chromatic Star"].includes(n)) || cards.includes("Jeska's Will") && s.board.some(x=>e.cmd.includes(x)));
   const shortage=targets.some(n=>!isCombo(s,n) && !e.mayFind(s,n));
   const manaHalf=pool.some(c=>c.includes("R"))+pool.some(c=>c.includes("B"))+pool.some(c=>c.includes("U"));
   const keyMana=Number(pool.some(c=>c.includes("B")) && search>0)*6+Number(pool.some(c=>c.includes("R")) && !active)*5;

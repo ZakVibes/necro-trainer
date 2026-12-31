@@ -153,7 +153,7 @@ const remove = (a,n) => {
 };
 function initial(p, lucky=false) {
   // A position met during real play (the app's before-Necropotence boards): the library order is unknown again.
-  if(p.state) {const s=clone(p.state);return Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null,triggers:false,maybe:[],next:null});}
+  if(p.state) {const s=clone(p.state);return Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null,triggers:false,maybe:[],next:null,pool:null});}
   const board = (p.permanents || []).map(x=>x.name);
   const tapped = (p.permanents || []).filter(x=>x.tapped).map(x=>x.name);
   if (p.rograkh) board.push(R);
@@ -170,7 +170,7 @@ function initial(p, lucky=false) {
     board,tapped,sick:[], hand:zone(p.hand), grave:zone(p.graveyard), library:zone(p.library),
     unknown:0, hidden:[], top:[], playable:[], stack:[], mana:mana.sort(),
     ops:(p.opponents?.libraries || [91,91,91]).slice(), hands:(p.opponents?.hands || [7,7,7]).slice(),
-    drew:[0,0,0], lent:[], loan:[], maybe:[], next:null,
+    drew:[0,0,0], lent:[], loan:[], maybe:[], next:null, pool:null,
     storm:p.storm || 0, rog:p.casts?.[0] ?? (p.rograkh_casts || 0), sil:p.casts?.[1] ?? (p.silas_casts || 0), luck:!!p.caverns_luck,
     mantle:p.mantle_on_rograkh ? R : null, chrome:p.chrome_colors || "",fellwar:p.fellwar_colors || "",
     flash:false, rain:false, will:false, win:null, lost:false, random:[], gaps:[], serial:0,
@@ -198,6 +198,27 @@ function tidy(was,s,m) {
       : !["fetch","turn","upkeep","necro","foe"].includes(m.kind);
     if(!calm) {s.maybe.push(s.next);s.next=null;}
   }
+}
+// s.pool = exactly the cards that are now unseen: in the library, or a blank in our hand or graveyard. So once the whole
+// library is milled and no blank is left in hand, every blank in the graveyard gets its name back. Any doubt drops it.
+function track(was,s,m) {
+  const count=(a)=>a.reduce((k,n)=>k+(n===blank),0);
+  let pool=was.pool;
+  if(!pool) {
+    if(was.unknown || !s.unknown || count(was.hand) || count(was.grave)) return;
+    pool=was.library.slice();for(const n of m.take || []) if(pool.includes(n)) remove(pool,n);
+  } else {
+    const n=m.kind==="resolve" && was.unknown===s.unknown+1 && (was.next && !s.next && m.take?.[0]===was.next ? was.next : m.find);
+    if(n && pool.includes(n)) {pool=pool.slice();remove(pool,n);}
+  }
+  const hand=count(s.hand),grave=count(s.grave);
+  s.pool=null;
+  if(s.pact || exile(s) || s.library.length || pool.length!==s.unknown+hand+grave) return;
+  if(s.unknown || hand) {s.pool=pool;return;}
+  if(!grave) return;
+  s.grave=s.grave.filter(n=>n!==blank);
+  for(const n of pool) bury(s,n);
+  s.hidden=[];s.maybe=[];s.next=null;
 }
 const devotion = s => s.board.reduce((v,n)=>v+(token(n)?0:symbols(n).split("U").length-1),0);
 const decked = s => s.ops.every(x=>x===0);
@@ -1177,6 +1198,8 @@ function resolve(s,m) {
   const q=s.stack.pop(), n=q.n;
   if(q.foe) {foeResolve(s,q,m);return;}
   if(q.kind==="discard") {
+    // Its card has a name again but we don't know which: never let a sure line go past this trigger.
+    if(q.pending && n===blank && !s.grave.includes(blank)) {s.lost=true;return;}
     if(q.pending) leaveGrave(s,n);
     return;
   }
@@ -1460,6 +1483,7 @@ function applyMove(state,m) {
   if(s.life<=0) s.lost=true;
   if(s.win && s.extra) s.win=s.extra+": "+s.win;
   if(s.maybe.length || s.next || s.ok) tidy(state,s,m);
+  if(!s.lucky && (state.pool || s.unknown)) track(state,s,m);
   return s;
 }
 function name(m) {
