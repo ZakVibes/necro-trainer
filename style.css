@@ -88,8 +88,10 @@ footer{padding:10px 16px;color:var(--dim);font-size:11px;border-top:1px solid va
 .card{touch-action:manipulation;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
 /* phones: one column, cards as strips, the stack and its buttons always at the bottom of the screen */
 @media(max-width:820px){
-header{padding:8px 12px;gap:8px}
+header{padding:8px 12px;gap:6px}
 #filters{display:block}
+header h1{margin:0;font-size:clamp(15px,4.6vw,19px);white-space:nowrap}
+header>button{padding:8px;font-size:14px;white-space:nowrap}
 #picks{display:none;width:100%;order:9}
 #picks.open{display:grid;gap:8px}
 #picks label{display:grid;grid-template-columns:76px 1fr;align-items:center}
