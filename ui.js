@@ -74,7 +74,7 @@ const askNumber=(title,max,start)=>ask(title,(d,end)=>{
 // ---------- turning a click into one exact move
 const usable=v=>(v.lent||[]).filter(x=>E.costs[x.n]||x.from==="grasp").map(x=>x.n);        // Betrayal only casts, so no lands
 const stationTrigger=q=>q?.kind==="untap"&&q.n==="Grinding Station";
-const onStack=q=>q.kind==="storm"||q.kind==="allocate"?short(q.n)+`: ${q.count} storm cop${q.count>1?"ies":"y"}`:short(q.n)+(q.copies>1?`, ${q.copies} copies`:q.copies||q.copy?", copy":q.kind&&q.kind!=="cast"?stationTrigger(q)?" (trigger)":" (ability)":"")+(q.aim?" → "+short(q.aim):q.target!==undefined&&q.n!==E.J&&q.n!=="Gitaxian Probe"?" → "+who(q.target):"");
+const onStack=q=>q.kind==="end"?short(q.n)+(q.n===E.B?": sacrifice it":": you lose the game"):q.kind==="storm"||q.kind==="allocate"?short(q.n)+`: ${q.count} storm cop${q.count>1?"ies":"y"}`:short(q.n)+(q.copies>1?`, ${q.copies} copies`:q.copies||q.copy?", copy":q.kind&&q.kind!=="cast"?stationTrigger(q)?" (trigger)":" (ability)":"")+(q.aim?" → "+short(q.aim):q.target!==undefined&&q.n!==E.J&&q.n!=="Gitaxian Probe"?" → "+who(q.target):"");
 const pointed=id=>{const q=s.stack.find(x=>x.id===id);return q?(q.foe&&!q.mine?"Opponent's ":"")+onStack(q):"";};
 const who=t=>t===0?"yourself":typeof t==="number"?"opponent "+t:short(String(t));
 const manaWord=c=>c.endsWith("*")?manaWord(c.slice(0,-1))+", creatures only":c==="CC"||c==="CCC"||c==="BB"?c:c.length>1?"any of "+c.split("").join("/"):c;
@@ -162,7 +162,7 @@ function say(m,before,after){
     if(m.gamble){const lost=[...before.hand,...(m.find?[m.find]:[])];for(const x of after.hand){const i=lost.indexOf(x);if(i>=0)lost.splice(i,1);}return `Gamble finds ${short(m.find||"nothing")} and discards ${lost.map(short).join(", ")||"nothing"}`;}
     if(m.all||m.name&&!after.library.length) return n+" exiles your whole library";
     if(m.copies) return `${m.copies} copies of ${n} at ${m.aim?short(m.aim):who(m.target)}`;
-    return (m.kind==="adn"?(m.more?"Ad Nauseam":"Stop revealing"):"Resolve "+n+(q?.kind==="oracle"||stationTrigger(q)?"'s trigger":""))+(m.use?", using "+short(m.use):"")+(got.length&&got.length<8?", getting "+got.map(short).join(", "):got.length?`, drawing ${got.length} cards`:m.find?", finding "+short(m.find):"")+yard;
+    return (m.kind==="adn"?(m.more?"Ad Nauseam":"Stop revealing"):"Resolve "+n+(q?.kind==="oracle"||q?.kind==="end"||stationTrigger(q)?"'s trigger":""))+(m.use?", using "+short(m.use):"")+(got.length&&got.length<8?", getting "+got.map(short).join(", "):got.length?`, drawing ${got.length} cards`:m.find?", finding "+short(m.find):"")+yard;
   }
   if(m.kind==="vault") return m.more?"Lim-D\u00fbl's Vault: pay 1 life for the next five":"Lim-D\u00fbl's Vault: "+after.top.slice(0,before.vault.length).map(short).join(", ")+" on top";
   if(m.kind==="brain") return "Put "+after.top.slice(0,2).map(short).join(", ")+" back on top";
@@ -204,7 +204,7 @@ let busy=false;
 let warned=new Set();
 async function early(list){
   const q=s.stack.at(-1),m=list[0];
-  if(!q||q.foe||stationTrigger(q)||q.kind==="discard"||q.kind==="free"||warned.has(q.id)||!list.every(x=>x.kind==="cast"&&x.on===undefined&&!x.ons)) return true;
+  if(!q||q.foe||stationTrigger(q)||E.waits(q)||q.kind==="free"||warned.has(q.id)||!list.every(x=>x.kind==="cast"&&x.on===undefined&&!x.ons)) return true;
   if(q.kind==="oracle"&&[E.C,E.P].includes(m.n)) return true;
   const what=short(q.n)+(q.kind==="storm"||q.kind==="allocate"?"'s storm trigger":q.kind&&q.kind!=="cast"&&!q.spell?q.kind==="oracle"||q.kind==="bauble"?"'s trigger":"'s ability":"");
   const go=await askList(what+" hasn't resolved yet",[{label:"Cast "+short(m.n)+" first",go:true}]);
@@ -275,7 +275,7 @@ const deckName=b=>b.own?mine.commanders.map(n=>n.split(/,| \/\//)[0]).join(" + "
 function render(){
   const view=walk?walk.states[walk.i]:s,ms=walk||over?[]:P.moves(s);
   const boardKinds=["pour","shaman","break","sisay","key","wall","relic","zone","tap","mantle","tower","drum","led","rain","treasure","star","wish","draw","station","equip","untap","grisel","horn","fetch"];
-  $("scene").replaceChildren(el("span",{className:"deck",textContent:deckName(board)}),...(view.extra?[el("b",{textContent:view.upkeep?"Extra turn, upkeep. ":"Extra turn, main phase. "}),"You lose at the end of this turn."]:
+  $("scene").replaceChildren(el("span",{className:"deck",textContent:deckName(board)}),...(view.extra?[el("b",{textContent:view.upkeep?"Extra turn, upkeep. ":view.main?"Extra turn, main phase. ":"Extra turn, end step. "}),"You lose at the end of this turn."]:
     board.kind==="before"&&!view.picked?[el("b",{textContent:"Your main phase, turn "+board.turn+". "}),"You have Necropotence. Set up, then pick up your pile."]:
     board.kind!=="gris"?[el("b",{textContent:"Your end step, turn "+board.turn+". "}),"Necropotence just filled your hand. Can you win before the turn ends?"]:
     [el("b",{textContent:"Your main phase, turn "+board.turn+". "}),"Griselbrand filled your hand. Can you win from here?"]));

@@ -134,19 +134,19 @@ function finish(root,deadline) {
   function serve() {
     const s=current.s;
     const q=s.stack.at(-1);
-    if(q?.kind==="discard") return true;
+    if(e.waits(q)) return true;
     if(q?.kind==="storm" || q?.kind==="allocate") return false;
     return !q || resolve();
   }
   const s=root.s;
   if(!ready(s) || !e.has(s,B) || e.has(s,D) || s.will || e.has(s,X) ||
      !has(s,F) || !(has(s,L) || e.has(s,L)) ||
-     s.stack.some(q=>q.kind!=="discard")) return null;
+     s.stack.some(q=>!e.waits(q))) return null;
   for(let i=0;i<160 && performance.now()<deadline;i++) {
     const t=current.s;
     if(t.win) return {line:lineOf(current)};
     const q=t.stack.at(-1);
-    if(q && q.kind!=="discard") {
+    if(q && !e.waits(q)) {
       if(!serve()) return null;
       continue;
     }
@@ -219,7 +219,7 @@ function progress(s,balanced) {
   return castable*48+potential*40+Number(active)*44+Number(e.has(s,L))*18+Number(wheelReady)*9+Math.min(10,mana+sources.length)*6+
     manaHalf*2+keyMana+Number(tutorsOnStack)*49+Math.min(2,search)*5+Math.min(10,s.grave.length)*1.5+
     Math.min(s.storm,12)*1.5+Number(e.has(s,"Wishclaw Talisman"))*17+Number(e.has(s,G))*4-
-    lock*55-Number(e.has(s,X))*18-(stack?.kind==="discard"?0:s.stack.length*2)+(balanced?Number(future)*36-Number(shortage)*85:0);
+    lock*55-Number(e.has(s,X))*18-(e.waits(stack)?0:s.stack.length*2)+(balanced?Number(future)*36-Number(shortage)*85:0);
 }
 function options(s,balanced) {
   const q=s.stack.at(-1), missing=targets.filter(n=>!isCombo(s,n));
@@ -243,7 +243,7 @@ function options(s,balanced) {
       else if(q?.foe && m.on) rank=s.stack.find(x=>x.id===m.on)?.foe?100:0;
       else if(m.aim && n==="An Offer You Can't Refuse") rank=85;
       else if(m.aim && !m.pay.length && s.hand.includes("An Offer You Can't Refuse")) rank=40;
-      else if(q && q.kind!=="discard") continue;
+      else if(q && !e.waits(q)) continue;
       else if(!setupCards.has(n)) continue;
       else if(n===B || n===L || n===W || n===V) rank=90;
       else if(n===F) rank=e.has(s,B) && !isCombo(s,L)?36:0;

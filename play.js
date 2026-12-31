@@ -65,7 +65,7 @@ function moves(s){
   if(s.adn) return [{kind:"adn",n:"Ad Nauseam",more:true},{kind:"adn",n:"Ad Nauseam",more:false}];
   const q=s.stack.at(-1);
   let out=[];
-  if(s.picked===false&&!s.extra&&!q&&s.life>1&&(e.has(s,N)||e.has(s,D))) out.push({kind:"pickup",n:e.has(s,N)?N:D});
+  if((s.extra?s.main:s.picked===false)&&!q&&s.life>1&&(e.has(s,N)||e.has(s,D))) out.push({kind:"pickup",n:e.has(s,N)?N:D});
   if(s.foe?.length&&e.reply(s)) out=[];            // the opponent answers before this spell can resolve
   else if(q){
     if(q.spell&&q.n===GRASP&&s.opp) {
@@ -97,7 +97,7 @@ function moves(s){
     if(q.kind==="allocate") return out;
   }
   // "quick" only shortens the list of escape fuel and cards kept for an extra turn; the page lets the player pick those.
-  for(const m of e.moves(s,true)) if(!["resolve","decline","necro"].includes(m.kind)) out.push(m);
+  for(const m of e.moves(s,true)) if(!["resolve","decline","necro","pickup"].includes(m.kind)) out.push(m);
   return out;
 }
 const enchantment=n=>e.permanent(n)&&!e.isArtifact(n)&&!e.isCreature(n);

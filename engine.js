@@ -143,6 +143,8 @@ const unique = a => [...new Set(a)];
 const has = (s,n) => s.board.includes(n);
 const commander = s => cmd.some(n=>has(s,n));
 const slow = s => s.main && !s.stack.length;
+// Triggers of ours that can wait at the bottom while we go on: Necropotence exiling a discard, and the end step.
+const waits = q => q?.kind==="discard" || q?.kind==="end";
 const exile = s => s.will || has(s,D);
 const remove = (a,n) => {
   const i = a.indexOf(n);
@@ -192,7 +194,7 @@ function tidy(was,s,m) {
     const q=was.stack.at(-1);
     const calm=m.kind==="resolve" || m.kind==="decline" ? q.foe || q.spell && permanent(q.n) || q.n==="Rain of Filth" || q.n===Y ||
       counters.includes(q.n) || ["Dark Ritual","Cabal Ritual","Culling the Weak","Infernal Plunge","Pyretic Ritual","Seething Song","Rite of Flame"].includes(q.n) ||
-      ["discard","bauble","oracle","untap","equip","key","zone","gain"].includes(q.kind) || (q.kind==="station" || q.n===F) && !!(m.target ?? q.target)
+      ["discard","end","bauble","oracle","untap","equip","key","zone","gain"].includes(q.kind) || (q.kind==="station" || q.n===F) && !!(m.target ?? q.target)
       : !["fetch","turn","upkeep","necro","foe"].includes(m.kind);
     if(!calm) {s.maybe.push(s.next);s.next=null;}
   }
@@ -600,7 +602,7 @@ function* resolution(s,q,quick,want) {
     }
     return;
   }
-  if(q.kind==="oracle" || q.kind==="discard" || q.kind==="bauble" || ["untap","zone","gain","shaman","key"].includes(q.kind)) {yield base;return;}
+  if(q.kind==="oracle" || waits(q) || q.kind==="bauble" || ["untap","zone","gain","shaman","key"].includes(q.kind)) {yield base;return;}
   if(q.kind==="pour") {
     if(q.both.includes(0)) for(const take of outcomes(s,1,quick,want?.take)) yield {...base,take};
     else yield base;
@@ -933,6 +935,7 @@ function* plainMoves(s,quick,want) {
     yield* abilities(s,quick,want);
     if(!want || want.kind==="turn") yield* turns(s,quick,want);
     if(!want || want.kind==="upkeep") yield* upkeep(s,quick,want);
+    if(!want || want.kind==="pickup") yield* pickups(s,quick,want);
     if(!want || want.kind==="land") yield* landMoves(s);
     if(!want || want.kind==="fetch") yield* fetchMoves(s);
   }
@@ -974,6 +977,8 @@ function discard(s,n) {
 }
 function leave(s,n,where="grave") {
   remove(s.board,n);
+  // A Breach that comes back is a new object: the old sacrifice trigger no longer finds it.
+  if(n===B) s.stack=s.stack.map(q=>q.kind==="end" && q.n===B?{...q,pending:false}:q);
   if(s.tapped.includes(n)) remove(s.tapped,n);
   if(s.sick.includes(n)) remove(s.sick,n);
   if(s.mantle===n || n===M) s.mantle=null;
@@ -992,17 +997,40 @@ function leave(s,n,where="grave") {
   if(where==="grave" || where==="yard") bury(s,n);
 }
 // Main phase -> end step with Necropotence (or Necrodominance): pay k life and pick up these k cards.
+// All our "beginning of the end step" triggers go on the stack in the order we like: the cards come first,
+// then Breach's sacrifice, and on an extra turn the loss waits at the bottom.
 function toEnd(state,cards) {
   const s=clone(state);
-  if(has(s,B)) leave(s,B);               // its sacrifice trigger
-  if(has(s,"Glimmervoid") && !artifactCount(s)) leave(s,"Glimmervoid");
-  for(const x of s.lent) if(x.from==="betrayal") giveBack(s,x.n,x.who);
-  s.lent=s.lent.filter(x=>x.from==="grasp");
-  s.main=false; s.landDrop=false; s.mana=[]; s.stack=[]; s.picked=true;
+  beginEnd(s);
   s.life-=cards.length;
   for(const n of cards) {remove(s.library,n);s.hand.push(n);}
   s.top=s.top.slice(cards.length);
   return s;
+}
+function beginEnd(s) {
+  if(has(s,"Glimmervoid") && !artifactCount(s)) leave(s,"Glimmervoid");
+  for(const x of s.lent) if(x.from==="betrayal") giveBack(s,x.n,x.who);
+  s.lent=s.lent.filter(x=>x.from==="grasp");
+  s.main=false; s.landDrop=false; s.mana=[]; s.stack=[];
+  if(s.extra) push(s,{kind:"end",n:s.extra,pending:true}); else s.picked=true;
+  if(has(s,B)) push(s,{kind:"end",n:B,pending:true});
+}
+// The same step for the solver, on the extra turn only (its other positions start after the pickup).
+// Cards we haven't seen are blanks, as with any draw. "quick" tries: just the known top card, some more, everything we can pay.
+function* pickups(s,quick,want) {
+  if(!s.extra || !s.main || s.pact || s.stack.length || s.life<2 || !has(s,N) && !has(s,D)) return;
+  const n=has(s,N)?N:D, max=Math.min(s.life-1,size(s)), known=s.next?1:s.top.length;
+  if(!max) return;
+  const sizes=want?[want.k]:quick?unique([Math.min(max,Math.max(1,known)),Math.min(max,known+4),max]):Array.from({length:max},(_,i)=>i+1);
+  for(const k of sizes) if(Number.isInteger(k) && k>0 && k<=max) for(const take of s.next?[[s.next]]:outcomes(s,k,quick,want?.take)) yield {kind:"pickup",n,k,take};
+}
+function pickUp(s,m) {
+  beginEnd(s);
+  s.life-=m.k;
+  if(s.next) {
+    takeCards(s,m.take,1,"draw",m.n);
+    if(m.k>1) takeCards(s,[],m.k-1,"draw",m.n);
+  } else takeCards(s,m.take,m.k,"draw",m.n);
 }
 function enter(s,n) {
   s.board.push(n);
@@ -1150,6 +1178,11 @@ function resolve(s,m) {
   if(q.foe) {foeResolve(s,q,m);return;}
   if(q.kind==="discard") {
     if(q.pending) leaveGrave(s,n);
+    return;
+  }
+  if(q.kind==="end") {
+    if(n!==B) s.lost=true;
+    else if(q.pending) leave(s,B);
     return;
   }
   if(q.kind==="bauble") {counter(s,q.on,false,false,m.gy);return;}
@@ -1389,6 +1422,7 @@ function applyMove(state,m) {
     case "foe": foeCast(s,m); break;
     case "turn": beginTurn(s,m);break;
     case "upkeep": finishUpkeep(s,m);break;
+    case "pickup": pickUp(s,m);break;
     case "land": case "fetch": playLand(s,m);break;
     case "decline": case "resolve": resolve(s,m); break;
     case "pass": s.win="deck-out, pass the turn"; break;
@@ -1432,6 +1466,7 @@ function name(m) {
   if(m.kind==="foe") return "opponent casts "+m.n+" (target "+m.aim+")";
   const target = m.target===0?"self":typeof m.target==="number"?"opponent "+m.target:m.target;
   const details = [];
+  if(m.k) details.push("pay "+m.k+" life");
   if(m.keep) details.push("keep "+m.keep.join(", "));
   if(m.untap) details.push("untap Mana Vault");
   if(m.from && m.from!=="hand") details.push(m.fuel?"escape":m.from);
@@ -1599,7 +1634,8 @@ function describe(line,position=null,lucky=false) {
     } else if(m.kind==="upkeep") {
       const payment=m.pay.length?"Pay "+m.pay.join(" ")+" at upkeep. ":"";
       action=payment+(m.untap?"Untap Mana Vault. ":"")+(m.take?"Draw "+draw(m):"Skip the draw step");
-    } else if(m.kind==="land") action="Play "+n+(m.tapped?" tapped":"")+(m.life?" for "+m.life+" life":"");
+    } else if(m.kind==="pickup") action="Go to the end step and pay "+m.k+" life to "+n+(m.take?.length?", picking up "+m.take.join(", ")+(m.k>m.take.length?" and "+(m.k-m.take.length)+" more":""):"")+". Keep the end-step triggers on the stack";
+    else if(m.kind==="land") action="Play "+n+(m.tapped?" tapped":"")+(m.life?" for "+m.life+" life":"");
     else if(m.kind==="fetch") action="Fetch "+m.find+" with "+n+(m.tapped?" tapped":"")+", paying "+m.life+" life";
     else if(m.kind==="resolve") {
       if(m.copies) {
@@ -1608,6 +1644,7 @@ function describe(line,position=null,lucky=false) {
       } else if(q?.kind==="oracle" || !s && n===O && q?.n!==O)
         action=s?"Resolve Oracle with "+size(s)+" cards left and "+devotion(s)+" blue devotion":"Resolve the Oracle trigger";
       else if(q?.kind==="discard") action="";
+      else if(q?.kind==="end") action=q.pending?"Sacrifice "+n:"";
       else if(q?.kind==="bauble") action="Resolve the Bauble trigger";
       else if(m.all) detail="exiling the whole library";
       else if(m.find) {
@@ -1670,7 +1707,7 @@ function describe(line,position=null,lucky=false) {
   for(let i=0;i<out.length;i+=4) paragraphs.push(out.slice(i,i+4).join(" "));
   return paragraphs.join("\n\n");
 }
-const api={byHand,bury,foeDrew,flashbacks,other,setup,hybrid,talismans,dorks,shock,fetchTypes,dualTypes,legendary,get any(){return any;},get cmd(){return cmd;},lands:Object.keys(landMana),idle,toEnd,describe,fortunes,keepMove,manaSource,certificate,wheelImpossible,mayBury,reply,initial,legalMoves,moves,applyMove,name,replay,size,devotion,decked,has,fast,graveAccess,
+const api={waits,byHand,bury,foeDrew,flashbacks,other,setup,hybrid,talismans,dorks,shock,fetchTypes,dualTypes,legendary,get any(){return any;},get cmd(){return cmd;},lands:Object.keys(landMana),idle,toEnd,describe,fortunes,keepMove,manaSource,certificate,wheelImpossible,mayBury,reply,initial,legalMoves,moves,applyMove,name,replay,size,devotion,decked,has,fast,graveAccess,
   costs,mv,isLand,isArtifact,isCreature,permanent,instant,topTutors,tutors,refills,omitted,
   R,S,O,F,B,L,N,D,V,W,A,I,T,G,M,P,C,J,H,X,Y,blank,bird,color,mayFind,mayFindAny};
 if(typeof module!=="undefined" && module.exports) module.exports=api;
