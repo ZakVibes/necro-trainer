@@ -225,6 +225,7 @@ function options(s,balanced) {
   const q=s.stack.at(-1), missing=targets.filter(n=>!isCombo(s,n));
   const list=[];
   for(const m of e.moves(s,true)) {
+      if(e.idle(s,m)) continue;
     const n=m.n;
     let rank=0;
     if(m.kind==="resolve") {
@@ -236,8 +237,10 @@ function options(s,balanced) {
       else if(m.all || m.refill) continue;
       else if(m.take?.length) rank=60+m.take.filter(x=>missing.includes(x)).length*15;
       else if(m.kind==="resolve") rank=65;
-    } else if(m.kind==="cast") {
+    } else if(m.kind==="foe") rank=65;
+    else if(m.kind==="cast") {
       if(m.from==="free") rank=95;
+      else if(q?.foe && m.on) rank=s.stack.find(x=>x.id===m.on)?.foe?100:0;
       else if(m.aim && n==="An Offer You Can't Refuse") rank=85;
       else if(m.aim && !m.pay.length && s.hand.includes("An Offer You Can't Refuse")) rank=40;
       else if(q && q.kind!=="discard") continue;
@@ -335,6 +338,7 @@ function opening(p,deadline) {
   const intent="Diabolic Intent",mystic="Mystical Tutor";
   function move(kind,n,extra={}) {
     for(const m of e.moves(at.s,true)) {
+      if(e.idle(at.s,m)) continue;
       if(m.kind!==kind || m.n!==n || !Object.entries(extra).every(([k,v])=>m[k]===v)) continue;
       at=node(at,m);
       return true;

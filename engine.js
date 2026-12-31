@@ -10,7 +10,9 @@ const I = "Birgi, God of Storytelling // Harnfel, Horn of Bounty";
 const bird = "Bird", T = "Treasure", G = "Grinding Station", M = "Paradise Mantle";
 const P = "Tainted Pact", C = "Demonic Consultation", J = "Jeska's Will";
 const H = "Harnfel, Horn of Bounty", X = "Vexing Bauble", Y = "Yawgmoth's Will";
-const blank = "unknown card", any = "UBR";
+const blank = "unknown card";
+// Rograkh + Silas unless the app sets up someone's own deck (see setup below). "any" = every colour that deck can use.
+let any = "UBR", cmd = [R,S];
 const costs = {
   "Ad Nauseam":"3BB", "An Offer You Can't Refuse":"U", "Arcane Signet":"2",
   "Beseech the Mirror":"1BBB", [I]:"2R", [H]:"4R", [W]:"1U", [F]:"1U",
@@ -34,8 +36,31 @@ const costs = {
   "Simian Spirit Guide":"2R", Snapback:"1U", "Sol Ring":"1", "Springleaf Drum":"1",
   [A]:"3R", "Swan Song":"U", [P]:"1B", "Talisman of Dominance":"2", [O]:"UU",
   Transmogrify:"3R", [B]:"1R", [V]:"2U", "Vampiric Tutor":"B", [X]:"1",
-  "Wheel of Fortune":"2R", Windfall:"2U", "Wishclaw Talisman":"1B", [Y]:"2B"
+  "Wheel of Fortune":"2R", Windfall:"2U", "Wishclaw Talisman":"1B", [Y]:"2B",
+  // Only in other decks
+  "Birds of Paradise":"G", "Crop Rotation":"G", "Desperate Ritual":"1R", Dispel:"U", "Elves of Deep Shadow":"G",
+  "Elvish Spirit Guide":"2G", "Enlightened Tutor":"W", "Esper Sentinel":"W", "Grand Abolisher":"WW", "Ignoble Hierarch":"G",
+  "Jennifer Walters // The Sensational She-Hulk":"1W", "Lavinia, Azorius Renegade":"WU", "Lotho, Corrupt Shirriff":"WB",
+  Manamorphose:"1R", Memnite:"0", "Noble Hierarch":"G", "Orim's Chant":"W", "Ranger-Captain of Eos":"1WW", "Relic of Legends":"3",
+  Silence:"W", "Strike It Rich":"R", "Summoner's Pact":"0", "Tinder Wall":"G", "Veil of Summer":"G", "Voice of Victory":"1W",
+  "Warrior's Oath":"RR", "Wild Cantor":"R",
+  Brainstorm:"U", "Carpet of Flowers":"G", "Culling Ritual":"2BG", "Deadly Rollick":"3B", "Deathrite Shaman":"B", "Dramatic Reversal":"1U",
+  Entomb:"B", "Faerie Mastermind":"1U", "Geist of Saint Thalia":"1U", "Gifts Ungiven":"3U", "Gleaming Splendor":"1W", "Hex Magic":"2R",
+  "Into the Flood Maw":"U", Intuition:"2U", "Leyline of Anticipation":"2UU", "Lim-D\u00fbl's Vault":"UB", "Manifold Key":"1", Neoform:"GU",
+  "Noxious Revival":"G", "Opposition Agent":"2B", "Orcish Bowmasters":"1B", "Peer into the Abyss":"4BBB", "Phyrexian Walker":"0",
+  "Professional Face-Breaker":"2R", Reanimate:"B", "Redirect Lightning":"R", "Samut, Tyrant of Naktamun":"1U", "Sevinne's Reclamation":"2W",
+  "Smothering Tithe":"3W", Snap:"1U", "Swords to Plowshares":"W", "Tataru Taru":"1W", "The Cabbage Merchant":"2G", Timetwister:"2U", "Voltaic Key":"1"
 };
+// Either cost will do, and the card is both colours.
+const splendor = "Gleaming Splendor", tithe = "Smothering Tithe", tataru = "Tataru Taru", mastermind = "Faerie Mastermind", bowmasters = "Orcish Bowmasters";
+const army = "Orc Army", ranger = "Ranger-Captain of Eos", sisay = "Sisay, Weatherlight Captain", sevinne = "Sevinne's Reclamation", breaker = "Professional Face-Breaker";
+const samut = "Samut, Tyrant of Naktamun", geist = "Geist of Saint Thalia", leyline = "Leyline of Anticipation", shaman = "Deathrite Shaman";
+const flashers = [mastermind,bowmasters,"Opposition Agent"], flashbacks = {"Strike It Rich":"2R",[sevinne]:"4W"};
+// These depend on the real order of the library, so play.js resolves them. Here they only leave a gap, and the solver never casts them.
+const byHand = ["Brainstorm","Gifts Ungiven","Hex Magic","Intuition","Lim-D\u00fbl's Vault","Peer into the Abyss","Timetwister"];
+const hybrid = {[shaman]:["B","G"], Manamorphose:["1R","1G"], "Wild Cantor":["R","G"]};
+const talismans = {Conviction:"RW", Creativity:"UR", Curiosity:"GU", Dominance:"UB", Hierarchy:"WB", Impulse:"RG", Indulgence:"BR", Progress:"WU", Resilience:"BG", Unity:"GW"};
+for(const [k,c] of Object.entries(talismans)) {delete talismans[k];talismans["Talisman of "+k]=c;costs["Talisman of "+k]="2";}
 const landMana = {
   "Ancient Tomb":"CC", Badlands:"BR", "Blood Crypt":"BR", "City of Brass":any,
   "City of Traitors":"CC", "Command Tower":any, "Gemstone Caverns":"C",
@@ -43,44 +68,80 @@ const landMana = {
   "Starting Town":"C", "Underground Sea":"UB", "Volcanic Island":"UR", "Watery Grave":"UB",
   "Arid Mesa":any, "Bloodstained Mire":any, "Flooded Strand":any, "Marsh Flats":any,
   "Misty Rainforest":any, "Polluted Delta":any, "Scalding Tarn":any,
-  "Verdant Catacombs":any, "Wooded Foothills":any
+  "Verdant Catacombs":any, "Wooded Foothills":any,
+  Island:"U", Swamp:"B", Mountain:"R", "Gemstone Mine":any, "Forbidden Orchard":any, "Exotic Orchard":any,
+  Plains:"W", Forest:"G", Scrubland:"WB", Tundra:"WU", Plateau:"RW", Bayou:"BG", "Tropical Island":"GU", Savannah:"GW", Taiga:"RG",
+  "Hallowed Fountain":"WU", "Godless Shrine":"WB", "Sacred Foundry":"RW", "Steam Vents":"UR", "Overgrown Tomb":"BG", "Breeding Pool":"GU",
+  "Stomping Ground":"RG", "Temple Garden":"GW", "Windswept Heath":any, "Boseiju, Who Endures":"G", "Emergence Zone":"C",
+  "Spire of Industry":"C", "Tarnished Citadel":"C", "Cavern of Souls":"C", Glimmervoid:any, "Undercity Sewers":"UB"
 };
 const rocks = {
   "Arcane Signet":any, "Fellwar Stone":"", "Grim Monolith":"CCC",
   "Mana Vault":"CCC", "Mox Diamond":any, "Sol Ring":"CC",
-  "Talisman of Dominance":"C", "Lotus Petal":any
+  "Relic of Legends":any, "Lotus Petal":any
 };
-const creatures = [bird,R,S,I,O,V,A,"Griselbrand","Hexing Squelcher","Ragavan, Nimble Pilferer","Simian Spirit Guide"];
-const enchantments = [B,N,D,"Mystic Remora","Rhystic Study"];
+for(const n in talismans) rocks[n]="C";
+// Creatures that tap for mana once they are no longer summoning sick.
+const dorks = {"Birds of Paradise":any, "Elves of Deep Shadow":"B", "Noble Hierarch":"GWU", "Ignoble Hierarch":"BRG"};
+const creatures = [bird,R,S,I,O,V,A,"Griselbrand","Hexing Squelcher","Ragavan, Nimble Pilferer","Simian Spirit Guide",
+  ...Object.keys(dorks),"Elvish Spirit Guide","Esper Sentinel","Grand Abolisher","Jennifer Walters // The Sensational She-Hulk","Lavinia, Azorius Renegade",
+  "Lotho, Corrupt Shirriff","Memnite","Ranger-Captain of Eos","Tinder Wall","Voice of Victory","Wild Cantor",
+  army,shaman,mastermind,bowmasters,breaker,samut,geist,tataru,"Opposition Agent","Phyrexian Walker","The Cabbage Merchant"];
+const enchantments = [B,N,D,"Mystic Remora","Rhystic Study",splendor,tithe,leyline,"Carpet of Flowers"];
 const artifacts = [...Object.keys(rocks),L,M,X,G,H,T,S,"Mox Amber","Mox Opal","Chrome Mox",
-  "Defense Grid","Chromatic Star","Wishclaw Talisman","Springleaf Drum"];
+  "Defense Grid","Chromatic Star","Wishclaw Talisman","Springleaf Drum","Esper Sentinel","Memnite","Phyrexian Walker","Voltaic Key","Manifold Key"];
 const sorceries = ["Beseech the Mirror","Demonic Counsel","Demonic Tutor","Diabolic Intent",
   "Gamble","Gitaxian Probe","Scheming Symmetry","Imperial Seal","Infernal Plunge",J,"Last Chance",
   "Mnemonic Betrayal","Polymorph","Praetor's Grasp","Rite of Flame","Reality Scramble","Transmogrify",
-  "Wheel of Fortune","Windfall",Y];
+  "Wheel of Fortune","Windfall",Y,"Strike It Rich","Warrior's Oath",
+  "Culling Ritual","Hex Magic","Neoform","Peer into the Abyss","Reanimate",sevinne,"Timetwister"];
 const counters = ["An Offer You Can't Refuse","Daze","Fierce Guardianship","Flusterstorm",
   "Force of Negation","Force of Will","Mental Misstep","Mindbreak Trap","Pact of Negation",
-  "Pyroblast","Red Elemental Blast","Swan Song"];
-const topTutors = ["Vampiric Tutor","Imperial Seal","Mystical Tutor","Scheming Symmetry"];
+  "Pyroblast","Red Elemental Blast","Swan Song","Dispel"];
+const topTutors = ["Vampiric Tutor","Imperial Seal","Mystical Tutor","Scheming Symmetry","Enlightened Tutor"];
 const tutors = [...topTutors,"Demonic Tutor","Demonic Counsel","Diabolic Intent",
-  "Beseech the Mirror","Wishclaw Talisman","Gamble"];
+  "Beseech the Mirror","Wishclaw Talisman","Gamble","Ranger-Captain of Eos","Summoner's Pact"];
 const refills = ["Ad Nauseam","Wheel of Fortune","Windfall","Polymorph","Transmogrify",
   "Reality Scramble"];
-const fortunes = ["Final Fortune","Last Chance"];
+const fortunes = ["Final Fortune","Last Chance","Warrior's Oath"];
 const omitted = ["Mnemonic Betrayal","Praetor's Grasp"];
 const isLand = n => Object.hasOwn(landMana,n);
 const isCreature = n => creatures.includes(n);
 const isArtifact = n => artifacts.includes(n);
 const permanent = n => isArtifact(n) || isCreature(n) || enchantments.includes(n);
 const instant = n => !!costs[n] && !permanent(n) && !sorceries.includes(n);
-const color = n => n === bird ? "U" : n === R ? "R" : (costs[n] || "").replace(/[0-9]/g,"");
-const mv = n => +(costs[n]?.match(/^\d+/)?.[0] || 0) + color(n).length - (n===R ? 1 : 0);
-const legendary = n => [R,S,I,"Griselbrand","Ragavan, Nimble Pilferer"].includes(n);
+// Cards outside the engine (someone's own deck): only their colour and mana value count. Filled in by the app.
+const other = {};
+const symbols = n => (costs[n] || "").replace(/[0-9]/g,"");
+const color = n => other[n] ? other[n].color : n === bird ? "U" : n === R ? "R" : hybrid[n] ? hybrid[n].join("").replace(/\d/g,"") : symbols(n);
+const mv = n => other[n] ? other[n].mv : +(costs[n]?.match(/^\d+/)?.[0] || 0) + symbols(n).length;
+const legends = [R,S,I,"Griselbrand","Ragavan, Nimble Pilferer","Jennifer Walters // The Sensational She-Hulk","Lavinia, Azorius Renegade","Lotho, Corrupt Shirriff",samut,geist,tataru,"The Cabbage Merchant"];
+const legendary = n => legends.includes(n);
+// Everything Sisay can find: the legendary creatures plus these.
+const legendaryToo = n => legendary(n) || [D,"Mox Amber","Mox Opal","Otawara, Soaring City","Boseiju, Who Endures","Gemstone Caverns","Phyrexian Tower"].includes(n);
+const power = s => 2+unique(s.board.filter(n=>n!==sisay && legendaryToo(n)).flatMap(n=>color(n).split(""))).length;
+// Someone's own deck: d = {any, commanders:[{name,cost,color,creature,artifact}], other}. setup(null) = Rograkh + Silas again.
+// A commander the engine doesn't know can be cast and is a legendary creature, but its abilities do nothing.
+const anyCards = [landMana,rocks,dorks].flatMap(t=>Object.keys(t).filter(n=>t[n]===any).map(n=>[t,n]));
+let guests = [];
+function setup(d) {
+  for(const n of guests) {delete costs[n];for(const list of [creatures,artifacts,legends]) if(list.includes(n)) remove(list,n);}
+  guests = [];
+  for(const n in other) delete other[n];
+  any = d?.any || "UBR"; cmd = d ? d.commanders.map(c=>c.name) : [R,S];
+  for(const [t,n] of anyCards) t[n]=any;
+  if(!d) return;
+  Object.assign(other,d.other);
+  for(const c of d.commanders) if(!costs[c.name] && c.creature) {
+    guests.push(c.name); costs[c.name]=c.cost; creatures.push(c.name); legends.push(c.name);
+    if(c.artifact) artifacts.push(c.name);
+  }
+}
 const card = n => n === H ? I : n;
-const token = n => n===T || n===bird;
+const token = n => n===T || n===bird || n===army;
 const unique = a => [...new Set(a)];
 const has = (s,n) => s.board.includes(n);
-const commander = s => has(s,R) || has(s,S);
+const commander = s => cmd.some(n=>has(s,n));
 const slow = s => s.main && !s.stack.length;
 const exile = s => s.will || has(s,D);
 const remove = (a,n) => {
@@ -89,30 +150,35 @@ const remove = (a,n) => {
   a.splice(i,1);
 };
 function initial(p, lucky=false) {
+  // A position met during real play (the app's before-Necropotence boards): the library order is unknown again.
+  if(p.state) {const s=clone(p.state);return Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null});}
   const board = (p.permanents || []).map(x=>x.name);
   const tapped = (p.permanents || []).filter(x=>x.tapped).map(x=>x.name);
   if (p.rograkh) board.push(R);
   if (p.rograkh_tapped) tapped.push(R);
   if (p.silas) board.push(S);
+  board.push(...p.commanders || []);
   if (p.griselbrand && !board.includes("Griselbrand")) board.push("Griselbrand");
   if (p.kind==="necro" && !board.includes(N)) board.push(N);
   const zone = a => (a || []).filter(n=>!p.missing?.includes(n));
   const mana = [];
   for (const [k,v] of Object.entries(p.floating || {})) for(let i=0;i<v;i++) mana.push(k);
-  return {lucky, main:p.kind==="gris", poly:p.deck==="polybrand", life:p.life ?? 10,
+  return {lucky, main:p.kind==="gris" || p.kind==="before", poly:p.deck==="polybrand", life:p.life ?? 10,
     turn:p.turn ?? 3, future:null, extra:null, kept:[], upkeep:false, landDrop:false, debt:0, newFetch:null,
     board,tapped,sick:[], hand:zone(p.hand), grave:zone(p.graveyard), library:zone(p.library),
     unknown:0, hidden:[], top:[], playable:[], stack:[], mana:mana.sort(),
     ops:(p.opponents?.libraries || [91,91,91]).slice(), hands:(p.opponents?.hands || [7,7,7]).slice(),
-    storm:p.storm || 0, rog:p.rograkh_casts || 0, sil:p.silas_casts || 0, luck:!!p.caverns_luck,
+    drew:[0,0,0], lent:[], loan:[],
+    storm:p.storm || 0, rog:p.casts?.[0] ?? (p.rograkh_casts || 0), sil:p.casts?.[1] ?? (p.silas_casts || 0), luck:!!p.caverns_luck,
     mantle:p.mantle_on_rograkh ? R : null, chrome:p.chrome_colors || "",fellwar:p.fellwar_colors || "",
-    flash:false, rain:false, will:false, win:null, lost:false, random:[], gaps:[], serial:0};
+    flash:false, rain:false, will:false, win:null, lost:false, random:[], gaps:[], serial:0,
+    ...(p.foe?{foe:[].concat(p.foe),theirs:0}:{})};
 }
 const size = s => s.library.length+s.unknown;
-const devotion = s => s.board.reduce((v,n)=>v+(token(n)?0:color(n).split("U").length-1),0);
+const devotion = s => s.board.reduce((v,n)=>v+(token(n)?0:symbols(n).split("U").length-1),0);
 const decked = s => s.ops.every(x=>x===0);
 const free = s => s.stack.at(-1)?.kind==="free";
-const fast = (s,n) => slow(s) || s.flash || n===V || instant(n) || (has(s,V) && !isCreature(n));
+const fast = (s,n) => slow(s) || s.flash || n===V || instant(n) || flashers.includes(n) || has(s,leyline) || (has(s,V) && !isCreature(n));
 const graveAccess = s => s.will || has(s,B);
 const redCreature = n => isCreature(n) && color(n).includes("R");
 const artifactCount = s => s.board.filter(isArtifact).length;
@@ -125,7 +191,9 @@ function* combinations(a,k,i=0,chosen=[]) {
 }
 // Keep flexible mana unassigned until spent. The remainder determines all
 // future payments, so identical remainders after a payment are equivalent.
-function payments(pool,cost) {
+// Cavern of Souls mana is marked with * and only pays for creatures.
+function payments(pool,cost,creature=false) {
+  if(!creature && pool.some(x=>x.endsWith("*"))) pool=pool.filter(x=>!x.endsWith("*"));
   const need = cost.replace(/[0-9]/g,"").split("");
   const generic = parseInt(cost,10) || 0;
   if (pool.length<generic+need.length) return [];
@@ -149,9 +217,9 @@ function payments(pool,cost) {
   return [...results.values()];
 }
 function* abilities(s,quick=false,want=null) {
-  if (s.hand.includes("Simian Spirit Guide")) yield {kind:"guide",n:"Simian Spirit Guide"};
+  for(const n of ["Simian Spirit Guide","Elvish Spirit Guide"]) if(s.hand.includes(n)) yield {kind:"guide",n};
   if (has(s,L)) for (const c of any) yield {kind:"led",n:L,c};
-  if(has(s,T)) yield {kind:"treasure",n:T,c:any};
+  if(s.board.filter(n=>n===T).length>s.tapped.filter(n=>n===T).length) yield {kind:"treasure",n:T,c:any};
   if(has(s,H)) for(const discard of unique(s.hand)) yield {kind:"horn",n:H,discard};
   if(has(s,N) && s.life>1 && size(s)) {
     for(const take of outcomes(s,1,quick,want?.take)) yield {kind:"necro",n:N,take};
@@ -164,7 +232,21 @@ function* abilities(s,quick=false,want=null) {
     if(n==="Grim Monolith" && s.tapped.includes(n))
       for(const pay of payments(s.mana,"4")) yield {kind:"untap",n,pay};
     if(n==="Griselbrand" && s.life>7 && size(s)>=7) yield {kind:"grisel",n,life:7};
-    if(s.tapped.includes(n)) continue;
+    if(n===splendor) for(const pay of payments(s.mana,"2W")) for(const both of combinations([0,1,2,3],2)) yield {kind:"pour",n,both,pay};
+    if(n===mastermind) for(const pay of payments(s.mana,"3U")) yield {kind:"pour",n,both:[0,1,2,3],pay};
+    if(n===breaker && has(s,T) && size(s)) yield {kind:"break",n};
+    if(n===sisay) for(const pay of payments(s.mana,"WUBRG")) yield {kind:"sisay",n,pay};
+    if(n==="Tinder Wall") yield {kind:"wall",n,c:"RR"};
+    if(n==="Wild Cantor") yield {kind:"wall",n,c:any};
+    if(n==="Relic of Legends") for(const target of s.board.filter(legendary))
+      if(!s.tapped.includes(target)) yield {kind:"relic",n,target,c:any};
+    // With a borrowed second copy, one may be tapped and the other not.
+    if(s.tapped.includes(n) && (!s.loan.length || s.tapped.filter(x=>x===n).length>=s.board.filter(x=>x===n).length)) continue;
+    if(n===shaman && !s.sick.includes(n)) for(const target of unique(s.grave.filter(isLand))) yield {kind:"shaman",n,target};
+    if(n==="Voltaic Key" || n==="Manifold Key") for(const pay of payments(s.mana,"1"))
+      for(const target of unique(s.tapped.filter(isArtifact))) yield {kind:"key",n,target,pay};
+    if(n==="Cavern of Souls") yield {kind:"tap",n,c:any+"*",life:0};
+    if(n==="Emergence Zone") for(const pay of payments(s.mana,"1")) yield {kind:"zone",n,pay};
     if(n===G) for(const sac of unique(s.board.filter(isArtifact))) {
       for(let target=0;target<4;target++) if(target ? s.ops[target-1] : size(s))
         yield {kind:"station",n,sac,target};
@@ -177,17 +259,18 @@ function* abilities(s,quick=false,want=null) {
     if(n==="Phyrexian Tower") for(const sac of s.board.filter(isCreature))
       yield {kind:"tower",n,sac,c:"BB"};
     if(n===s.mantle && !s.sick.includes(n)) yield {kind:"mantle",n,c:any};
-    let c = landMana[n] || rocks[n];
+    let c = landMana[n] || rocks[n] || !s.sick.includes(n) && dorks[n];
     if(n==="Fellwar Stone") c=s.fellwar;
     if(n==="Gemstone Caverns" && s.luck) c=any;
     if(n==="Mox Opal" && artifactCount(s)>=3) c=any;
     if(n==="Chrome Mox") c=s.chrome;
     if(n==="Mox Amber") c=unique(s.board.filter(legendary).flatMap(x=>color(x).split(""))).sort().join("");
     if(c && s.newFetch!==n) {
-      const life = +["Mana Confluence","City of Brass","Ancient Tomb"].includes(n) + +(n==="Ancient Tomb");
+      const life = +["Mana Confluence","City of Brass","Ancient Tomb"].includes(n) + +(n==="Ancient Tomb") + +(n==="Elves of Deep Shadow");
       if(s.life>life) yield {kind:"tap",n,c,life};
-      if(s.life>1 && ["Starting Town","Talisman of Dominance"].includes(n))
-        yield {kind:"tap",n,c:n==="Starting Town"?any:"UB",life:1};
+      const more=talismans[n] || (n==="Starting Town" || n==="Tarnished Citadel" || n==="Spire of Industry" && artifactCount(s)) && any;
+      const price=n==="Tarnished Citadel"?3:1;
+      if(more && s.life>price) yield {kind:"tap",n,c:more,life:price};
     }
   }
   const land="Otawara, Soaring City";
@@ -197,6 +280,97 @@ function* abilities(s,quick=false,want=null) {
       yield {kind:"channel",n:land,target,pay};
   }
 }
+// ---- One opponent with known counterspells (s.foe = their names). They act when we let a spell resolve,
+// by fixed rules that use public information only. See ../INTERACTION.md.
+const trap="Mindbreak Trap", flusters="Flusterstorm", misstep="Mental Misstep", squelcher="Hexing Squelcher";
+const plunge=["Dark Ritual","Cabal Ritual","Culling the Weak","Infernal Plunge","Pyretic Ritual","Seething Song","Rite of Flame","Rain of Filth"];
+const freezes=s=>s.stack.filter(q=>q.spell && !q.foe && q.n===F);
+// Our spell on the stack that is aimed at one of their counterspells.
+const redirects=["Commandeer","Misdirection","Deflecting Swat","Redirect Lightning"];
+// What else on the stack their counterspell x may legally be pointed at (the redirect itself comes on top of this).
+const aims=(s,x)=>s.stack.filter(y=>y.spell && y.id!==x.id && y.id!==x.on && !x.ons?.includes(y.id) && !(y.foe && y.copy) &&
+  (x.n===misstep?mv(y.n)===1:x.n===flusters?!permanent(y.n):x.n!=="Fierce Guardianship" || !isCreature(y.n)));
+// Mental Misstep can only be pointed at another one-mana spell: theirs first, then our latest. None: a redirect does nothing.
+function newAim(s,x) {
+  const all=aims(s,x);
+  return all.findLast(y=>y.foe) || all.at(-1);
+}
+// A redirect cast at Mental Misstep with nowhere to send it: legal, but the solver leaves it out.
+function idle(s,m) {
+  if(m.kind!=="cast" || !m.on || !redirects.includes(m.n)) return false;
+  const x=s.stack.find(y=>y.id===m.on);
+  return x?.n===misstep && !newAim(s,x);
+}
+function against(s,q) {                  // and only while losing that counterspell would matter
+  return s.stack.some(x=>x.foe && (x.id===q.on || q.ons?.includes(x.id)) &&
+    s.stack.some(y=>y.id===x.on || x.ons?.includes(y.id)) &&
+    !(redirects.includes(q.n) && x.n===misstep && !newAim(s,x)));
+}
+function wants(s,q,c) {
+  const n=q.n, narrow=c===flusters || c===misstep;
+  if(c===misstep && mv(n)!==1 || c===flusters && permanent(n) || c==="Fierce Guardianship" && isCreature(n)) return false;
+  // One counterspell does nothing against the storm copies; these two can take them all.
+  if(n===F) return (c===flusters || c===trap) &&
+    (graveAccess(s) || freezes(s).reduce((k,x)=>k+(x.copies || 1),0)>=10);
+  if(q.copy) return false;
+  if(against(s,q)) return true;                                          // with a second card they protect the first
+  // Not Final Fortune or Last Chance: they wait until we have discarded to seven, maybe our counterspells too.
+  if(n===O || [B,Y,D,"Ad Nauseam","Polymorph","Transmogrify","Reality Scramble"].includes(n)) return true;
+  if(n==="Wheel of Fortune" || n==="Windfall") return s.ops.every(x=>x<=7);
+  if(n===W || n===V) return !s.main && !s.flash && !has(s,V);
+  if((n===C || n===P) && s.stack.some(x=>x.kind==="oracle")) return true;
+  // Only when play.js deals real opposing decks: s.loot = cards in their graveyards.
+  if(n==="Mnemonic Betrayal" && s.loot>=5) return true;
+  if(n===C || n===P || n==="Praetor's Grasp" && s.loot!==undefined || tutors.includes(n) && !permanent(n)) return narrow;
+  return narrow && plunge.includes(n) && s.mana.length<=1;
+}
+const order=[misstep,flusters,"Fierce Guardianship","Force of Will","Pact of Negation",trap];    // the card they use first
+function reply(s) {
+  const q=s.stack.at(-1);
+  if(!s.foe?.length || !q?.spell || q.foe && !q.mine) return null;
+  for(const c of order) if(s.foe.includes(c)) {const m=answerWith(s,q,c);if(m) return m;}
+  return null;
+}
+function answerWith(s,q,c) {
+  if(has(s,"Defense Grid") || c!==flusters && has(s,X)) return null;    // too expensive, or Vexing Bauble stops it
+  if(c===trap ? s.storm-s.theirs<3 : has(s,squelcher) || q.n===squelcher) return null;
+  if(!wants(s,q,c)) return null;
+  return {kind:"foe",n:c,aim:q.n,...(q.n===F?{ons:freezes(s).map(x=>x.id)}:{on:q.id})};
+}
+function foeCast(s,m) {
+  s.foe=s.foe.filter(c=>c!==m.n);
+  s.theirs++;
+  push(s,{...m,foe:true,spell:true});
+  if(m.n===flusters && s.storm) push(s,{...m,foe:true,spell:true,copy:true,copies:s.storm});
+  s.storm++;
+}
+function* foePays(s,q) {                 // their Flusterstorm: pay 1 for each copy we want to stop
+  if(q.n!==flusters || s.stack.find(x=>x.id===q.on)?.foe) return;
+  const k=q.copies || 1;
+  const alive=(q.ons || [q.on]).map(id=>s.stack.find(x=>x.id===id)).filter(Boolean);
+  if(!alive.length) return;
+  const most=Math.min(k,alive.reduce((a,x)=>a+(x.copies || 1),0));
+  for(let j=q.ons?1:k;j<=(q.ons?most:k) && j<=s.mana.length;j++) for(const pay of payments(s.mana,String(j))) yield {pay};
+}
+function foeResolve(s,q,m) {
+  if(q.n===trap) {for(const id of q.ons || [q.on]) counter(s,id,true);return;}
+  if(q.n!==flusters) {if(counter(s,q.on) && q.mine && q.n==="Pact of Negation") s.debt++;return;}
+  const k=q.copies || 1, paid=m.pay?.length || 0;
+  if(!q.ons) {if(paid<k) counter(s,q.on);return;}
+  const alive=q.ons.map(id=>s.stack.find(x=>x.id===id)).filter(Boolean);
+  let hits=Math.min(k,alive.reduce((a,x)=>a+(x.copies || 1),0))-paid;
+  for(const x of alive) {
+    const size=x.copies || 1, hit=Math.min(size,hits);
+    if(hit<=0) break;
+    hits-=hit;
+    if(hit===size) counter(s,x.id);
+    else s.stack[s.stack.indexOf(x)]={...x,copies:size-hit};
+  }
+}
+const returns=(n,x)=>x!==blank && (n==="Noxious Revival" || (n==="Reanimate" ? isCreature(x) : (permanent(x) || isLand(x) && !fetchTypes[x]) && mv(x)<=3));
+const uses=(s,n)=>unique(s.hand.filter(x=>n==="Mox Diamond"?isLand(x):n==="Chrome Mox" && !isLand(x) && !isArtifact(x) && color(x)));
+// Geist of Saint Thalia
+const cheaper=(s,n,cost)=>has(s,geist) && !isCreature(n) && parseInt(cost,10)>0 ? cost.replace(/^\d+/,k=>k-1) : cost;
 function* targets(s,n) {
   if(n==="Mindbreak Trap") {
     const spells=s.stack.filter(q=>q.spell);
@@ -224,45 +398,61 @@ function* targets(s,n) {
     return;
   } else if(n==="Gitaxian Probe") {
     yield {target:1}; return;
+  } else if(n===sevinne || n==="Reanimate" || n==="Noxious Revival") {
+    for(const target of unique(s.grave)) if(returns(n,target)) yield {target};
+    return;
+  } else if(n==="Snap") {
+    for(const target of [...unique(s.board.filter(isCreature)),"an opponent's creature"]) yield {target};
+    return;
   } else if(n==="Flare of Duplication" || counters.includes(n) ||
-      ["Deflecting Swat","Commandeer","Misdirection"].includes(n)) {
+      redirects.includes(n)) {
     for(const q of s.stack) {
       if(!q.spell) continue;
+      if(q.foe && q.copy && n!==flusters) continue;                      // one counter does not stop a storm
+      if(q.foe && n==="Flare of Duplication" && [flusters,trap].includes(q.n)) continue;
       if(n==="Flare of Duplication" && permanent(q.n)) continue;
       if(["An Offer You Can't Refuse","Fierce Guardianship","Force of Negation","Commandeer"].includes(n) && isCreature(q.n)) continue;
       if(n==="Flusterstorm" && permanent(q.n)) continue;
       if(n==="Swan Song" && (isCreature(q.n) || isArtifact(q.n))) continue;
       if(n==="Mental Misstep" && mv(q.n)!==1) continue;
-      if(n==="Red Elemental Blast" && !color(q.n).includes("U")) continue;
-      if(n==="Misdirection" && (q.target===undefined && q.on===undefined && q.ons?.length!==1 || q.ons?.length>1)) continue;
+      if(n==="Dispel" && !instant(q.n)) continue;
+      if(n==="Red Elemental Blast" && !q.foe && !color(q.n).includes("U")) continue;
+      if((n==="Misdirection" || n==="Redirect Lightning") && (q.target===undefined && q.on===undefined && q.ons?.length!==1 || q.ons?.length>1)) continue;
       yield {on:q.id,aim:q.n};
     }
-    if(n==="Deflecting Swat") for(const q of s.stack) if(!q.spell && q.kind!=="free") yield {on:q.id,aim:q.n};
+    if(n==="Deflecting Swat") for(const q of s.stack) if(!q.spell && !["free","storm","allocate"].includes(q.kind)) yield {on:q.id,aim:q.n};
     return;
   } else {
     yield {};
     return;
   }
   if(n==="Pyroblast" || n==="Red Elemental Blast") for(const q of s.stack)
-    if(q.spell && (n==="Pyroblast" || color(q.n).includes("U"))) yield {on:q.id,aim:q.n};
+    if(q.spell && !(q.foe && q.copy) && (n==="Pyroblast" || q.foe || color(q.n).includes("U"))) yield {on:q.id,aim:q.n};
 }
+// Opponents' cards. s.lent = what we may cast: {n, who, from:"grasp"|"betrayal"}; Betrayal takes mana of any type.
+// s.loan = the ones on our battlefield. They go to their owner's graveyard: s.returned, which play.js empties.
+const borrowed=from=>from==="grasp" || from==="betrayal";
+const anyType=cost=>String((parseInt(cost,10) || 0)+cost.replace(/[0-9]/g,"").length);
+const giveBack=(s,n,who)=>{s.returned=[...s.returned || [],{n:card(n),who}];};
 function* casts(s,n,from,quick,want) {
   if(want && (n!==want.n || from!==want.from)) return;
   if(!costs[n] || (from!=="free" && !fast(s,n))) return;
 
-  const tax = from==="command" ? 2*(n===R?s.rog:s.sil) : 0;
-  const adjusted = tax ? (tax+(n===S?1:0))+(n===S?"UB":"") : costs[n];
+  const tax = from==="command" ? 2*(n===cmd[0]?s.rog:s.sil) : 0;
+  const adjusted = tax ? (tax+(parseInt(costs[n],10) || 0))+symbols(n) : costs[n];
   const options = [];
   if(from==="free") {
     options.push({pay:[]});
     if(n==="Flare of Duplication" && !s.stack.some(q=>q.spell && !permanent(q.n))) return;
   } else {
-    for(const pay of payments(s.mana,adjusted)) options.push({pay});
+    for(const cost of n==="Redirect Lightning" ? ["2R"] : hybrid[n] || [adjusted]) for(const pay of payments(s.mana,from==="betrayal" ? anyType(cheaper(s,n,cost)) : cheaper(s,n,cost),isCreature(n))) if(!options.some(o=>o.pay.join()===pay.join())) options.push({pay});
     if(["Gitaxian Probe","Mental Misstep"].includes(n) && s.life>2) options.push({pay:[],life:2});
-    if(["Fierce Guardianship","Deflecting Swat"].includes(n) && commander(s)) options.push({pay:[]});
+    if(n==="Redirect Lightning" && s.life>5) for(const pay of payments(s.mana,"R")) options.push({pay,life:5});
+    if(n==="Noxious Revival" && s.life>2) options.push({pay:[],life:2});
+    if(["Fierce Guardianship","Deflecting Swat","Deadly Rollick"].includes(n) && commander(s)) options.push({pay:[]});
     if(n==="Flare of Duplication") for(const sac of s.board.filter(x=>!token(x) && redCreature(x))) options.push({pay:[],sac});
     if(n==="Ragavan, Nimble Pilferer") for(const pay of payments(s.mana,"1R")) options.push({pay,dash:true});
-    if(n==="Daze") for(const bounce of s.board.filter(x=>["Underground Sea","Volcanic Island","Watery Grave"].includes(x)))
+    if(n==="Daze") for(const bounce of s.board.filter(x=>dualTypes[x]?.includes("I")))
       options.push({pay:[],bounce});
     // Force of Negation is free only when it is NOT our turn, and this trainer is always our turn.
     if(["Force of Will","Misdirection","Snapback","Commandeer"].includes(n) && (n!=="Force of Will" || s.life>1)) {
@@ -270,10 +460,12 @@ function* casts(s,n,from,quick,want) {
       for(const pitch of combinations(blue,n==="Commandeer"?2:1)) options.push({pay:[],pitch,life:+(n==="Force of Will")});
     }
   }
+  if(from==="grave" && flashbacks[n]) for(const target of targets(s,n)) for(const pay of payments(s.mana,cheaper(s,n,flashbacks[n]))) yield {kind:"cast",n,from,...target,pay,back:true};
   if(!options.length) return;
   const creatures = s.board.filter(isCreature);
   let sacrifices = [null];
-  if(["Culling the Weak","Infernal Plunge","Diabolic Intent"].includes(n)) sacrifices=creatures;
+  if(["Culling the Weak","Infernal Plunge","Diabolic Intent","Neoform"].includes(n)) sacrifices=creatures;
+  if(n==="Crop Rotation") sacrifices=unique(s.board.filter(isLand));
   if(n==="Beseech the Mirror") sacrifices=[...unique(s.board.filter(x=>isArtifact(x)||enchantments.includes(x))),null];
   const escape = from==="grave" && has(s,B);
   if(from==="grave" && n==="Reality Scramble" && !s.will) {
@@ -314,11 +506,15 @@ function* casting(s,quick,want) {
     yield* casts(s,n,"exile",quick,want);
     if(n===I) yield* casts(s,H,"exile",quick,want);
   }
-  if(graveAccess(s) || s.grave.includes("Reality Scramble")) for(const n of unique(s.grave)) {
+  for(const x of s.lent) if(x===s.lent.find(y=>y.n===x.n && y.from===x.from)) {
+    yield* casts(s,x.n,x.from,quick,want);
+    if(x.n===I) yield* casts(s,H,x.from,quick,want);
+  }
+  if(graveAccess(s) || s.grave.includes("Reality Scramble") || s.grave.some(n=>flashbacks[n])) for(const n of unique(s.grave)) {
     yield* casts(s,n,"grave",quick,want);
     if(n===I) yield* casts(s,H,"grave",quick,want);
   }
-  for(const n of [R,S]) if(!has(s,n) && !s.hand.includes(n) && !s.grave.includes(n) &&
+  for(const n of cmd) if(!has(s,n) && !s.library.includes(n) && !s.playable.includes(n) && !s.hand.includes(n) && !s.grave.includes(n) &&
       !s.stack.some(q=>q.n===n && q.spell)) yield* casts(s,n,"command",quick,want);
 }
 
@@ -346,10 +542,23 @@ function* outcomes(s,count,quick,want) {
     yield fixed.concat(pool.sort((a,b)=>value(b)-value(a)).slice(0,left));
   } else for(const x of combinations(pool,left)) yield fixed.concat(x);
 }
+// Two tutors only search with their ability, not when the card itself resolves.
+const seeks=q=>q.n==="Wishclaw Talisman" ? q.kind==="wish" : q.n!==ranger || q.kind==="seek";
 function* resolution(s,q,quick,want) {
   const n=q.n;
   const base={kind:"resolve",n};
   if(q.kind==="free") {yield {kind:"decline",n};return;}
+  if(q.foe) {
+    yield base;
+    for(const x of foePays(s,q)) yield {...base,...x};
+    return;
+  }
+  if(q.spell && !q.copy && redirects.includes(n)) {
+    yield base;                          // pointed at this spell itself, so it fizzles (Misstep: see newAim)
+    const x=s.stack.find(y=>y.id===q.on && y.foe && !y.copy);
+    if(x) for(const y of aims(s,x)) if(y.id!==q.id) yield {...base,to:y.id,aim:y.n};
+    return;
+  }
   if(q.kind==="storm" || q.kind==="allocate") {
     if(n==="Flusterstorm") {
       for(const spell of s.stack.filter(x=>x.spell && !permanent(x.n))) {
@@ -369,7 +578,12 @@ function* resolution(s,q,quick,want) {
     }
     return;
   }
-  if(q.kind==="oracle" || q.kind==="discard" || q.kind==="bauble" || q.kind==="untap") {yield base;return;}
+  if(q.kind==="oracle" || q.kind==="discard" || q.kind==="bauble" || ["untap","zone","gain","shaman","key"].includes(q.kind)) {yield base;return;}
+  if(q.kind==="pour") {
+    if(q.both.includes(0)) for(const take of outcomes(s,1,quick,want?.take)) yield {...base,take};
+    else yield base;
+    return;
+  }
   if(q.kind==="grisel") {
     if(s.lucky) yield {...base,refill:true};
     else yield base;
@@ -380,7 +594,7 @@ function* resolution(s,q,quick,want) {
     else yield base;
     return;
   }
-  if(q.kind==="draw" || n===W || n==="Gitaxian Probe" || n===J && q.mode!=="mana" || q.kind==="horn") {
+  if(q.kind==="draw" || n===W || n==="Gitaxian Probe" || n==="Manamorphose" || q.kind==="break" || n===J && q.mode!=="mana" || q.kind==="horn") {
     const count=n===J?3:q.kind==="horn"?2:1;
     for(const take of outcomes(s,count,quick,want?.take)) yield {...base,take};
     return;
@@ -421,11 +635,34 @@ function* resolution(s,q,quick,want) {
     }
     return;
   }
-  if(tutors.includes(n) && (n!=="Wishclaw Talisman" || q.kind==="wish")) {
+  if(q.kind==="sisay" || n==="Neoform" || n==="Entomb") {
+    for(const find of s.library) if(n==="Entomb" || (n==="Neoform" ? isCreature(find) && mv(find)===mv(q.sac)+1 : legendaryToo(find) && mv(find)<power(s))) yield {...base,find};
+    yield base;
+    return;
+  }
+  if(n===sevinne) {
+    yield base;
+    if(!s.grave.includes(q.target)) return;
+    for(const use of uses(s,q.target)) yield {...base,use};
+    if(q.from==="grave") for(const twin of unique(s.grave)) if(twin!==q.target && returns(n,twin)) {
+      yield {...base,twin};
+      for(const use of uses(s,q.target)) yield {...base,twin,use};
+    }
+    return;
+  }
+  if(n==="Snap") {
+    const lands=s.tapped.filter(isLand).sort();
+    for(const some of combinations(lands,Math.min(2,lands.length))) yield {...base,lands:some};
+    return;
+  }
+  if(tutors.includes(n) && seeks(q)) {
     const types=new Set(s.grave.flatMap(x=>[isLand(x)?"land":isCreature(x)?"creature":instant(x)?"instant":
       sorceries.includes(x)?"sorcery":enchantments.includes(x)?"enchantment":"",isArtifact(x)?"artifact":""].filter(Boolean)));
     for(const find of s.library) {
       if(n==="Mystical Tutor" && !instant(find) && !sorceries.includes(find)) continue;
+      if(n==="Enlightened Tutor" && !isArtifact(find) && !enchantments.includes(find)) continue;
+      if(n===ranger && !(isCreature(find) && mv(find)<=1)) continue;
+      if(n==="Summoner's Pact" && !(isCreature(find) && color(find).includes("G"))) continue;
       if(n==="Demonic Counsel" && types.size<4 && find!=="Griselbrand") continue;
       if(n==="Gamble") {
         if(s.lucky) for(const discard of unique([...s.hand,find])) yield {...base,find,discard};
@@ -437,8 +674,18 @@ function* resolution(s,q,quick,want) {
     } else yield base;
     return;
   }
+  if(n==="Crop Rotation") {              // a fetchland it finds would only be a slower dual
+    for(const find of s.library.filter(x=>isLand(x) && !fetchTypes[x])) {
+      if(shock(find)) {
+        yield {...base,find,tapped:true};
+        if(s.life>2) yield {...base,find,life:2};
+      } else yield {...base,find,...(late(s,find)?{tapped:true}:{})};
+    }
+    yield base;
+    return;
+  }
   if(n==="Mox Diamond" || n==="Chrome Mox") {
-    for(const use of unique(s.hand.filter(x=>n==="Mox Diamond"?isLand(x):!isLand(x)&&!isArtifact(x)&&color(x))))
+    for(const use of uses(s,n))
       yield {...base,use};
     yield base;
     return;
@@ -457,13 +704,17 @@ function* resolution(s,q,quick,want) {
       if(original.n===J) {
         if(original.mode==="exile") yield base;
         else for(let target=1;target<=3;target++) yield {...base,target};
-      } else for(const target of targets(s,original.n)) yield {...base,...target};
+      } else {
+        const list=[...targets(s,original.n)];
+        for(const target of list.length ? list : [{}]) yield {...base,...target};      // nothing else to point at: the copy keeps the old target
+      }
     }
     else yield base;
     return;
   }
   if(n==="Daze" || n==="Flusterstorm") {
     yield base;
+    if(s.stack.find(x=>x.id===q.on)?.foe) return;                        // the opponent has nothing left to pay with
     for(const pay of payments(s.mana,String(q.copies || 1))) yield {...base,pay};
     return;
   }
@@ -471,7 +722,7 @@ function* resolution(s,q,quick,want) {
     for(const find of s.library) if(isCreature(q.target) && isCreature(find) ||
        isArtifact(q.target) && isArtifact(find) || isLand(q.target) && isLand(find) ||
        enchantments.includes(q.target) && enchantments.includes(find)) yield {...base,find};
-    if(![R,S,T].includes(q.target)) yield {...base,find:card(q.target)};
+    if(!zoned(q.target) && q.target!==T) yield {...base,find:card(q.target)};
     yield base;
     return;
   }
@@ -523,19 +774,22 @@ function beginTurn(s,m) {
   s.tapped=s.tapped.filter(n=>n==="Mana Vault" || n==="Grim Monolith");
   s.sick=[];
   s.storm=0;
+  if(s.foe) s.theirs=0;
+  s.drew=s.drew.map(k=>k===gone?k:0);
   s.flash=false;
   s.will=false;
   s.rain=false;
   s.mana=[];
-  s.playable=[];
+  s.lent=s.lent.filter(x=>x.from==="grasp");
+  s.playable=(s.hex || []).filter(n=>s.playable.includes(n));  // Hex Magic lasts through this turn
 }
 function* upkeep(s,quick,want) {
   if(!s.upkeep || s.stack.length) return;
   const vault=s.tapped.includes("Mana Vault");
   const skip=has(s,N) || has(s,D);
   for(const untap of vault?[false,true]:[false]) {
-    const cost=5*s.debt+(untap?4:0);
-    const price=s.debt?(cost-2*s.debt)+"UU".repeat(s.debt):String(cost);
+    const owe=s.owe || 0;                // Summoner's Pact
+    const price=3*s.debt+2*owe+(untap?4:0)+"UU".repeat(s.debt)+"GG".repeat(owe);
     for(const pay of payments(s.mana,price)) {
       const move={kind:"upkeep",n:s.extra,pay,untap};
       if(skip) yield move;
@@ -546,6 +800,7 @@ function* upkeep(s,quick,want) {
 function finishUpkeep(s,m) {
   if(m.untap) remove(s.tapped,"Mana Vault");
   s.debt=0;
+  if(s.owe) s.owe=0;
   s.mana=[];
   s.upkeep=false;
   s.main=true;
@@ -556,18 +811,24 @@ function finishUpkeep(s,m) {
   if(s.tapped.includes("Mana Vault")) s.life--;
 }
 const fetchTypes={
-  "Arid Mesa":"M","Bloodstained Mire":"SM","Flooded Strand":"I","Marsh Flats":"S",
-  "Misty Rainforest":"I","Polluted Delta":"IS","Scalding Tarn":"IM","Verdant Catacombs":"S","Wooded Foothills":"M"
+  "Arid Mesa":"MP","Bloodstained Mire":"SM","Flooded Strand":"PI","Marsh Flats":"PS","Windswept Heath":"FP",
+  "Misty Rainforest":"FI","Polluted Delta":"IS","Scalding Tarn":"IM","Verdant Catacombs":"SF","Wooded Foothills":"MF"
 };
-const dualTypes={"Badlands":"SM","Blood Crypt":"SM","Underground Sea":"IS","Watery Grave":"IS","Volcanic Island":"IM"};
-const shock=n=>n==="Blood Crypt" || n==="Watery Grave";
+const dualTypes={"Badlands":"SM","Blood Crypt":"SM","Underground Sea":"IS","Watery Grave":"IS","Volcanic Island":"IM",Island:"I",Swamp:"S",Mountain:"M","Undercity Sewers":"IS",
+  Plains:"P",Forest:"F",Scrubland:"PS",Tundra:"PI",Plateau:"MP",Bayou:"SF","Tropical Island":"FI",Savannah:"FP",Taiga:"MF",
+  "Hallowed Fountain":"PI","Godless Shrine":"PS","Sacred Foundry":"MP","Steam Vents":"IM","Overgrown Tomb":"SF","Breeding Pool":"FI","Stomping Ground":"MF","Temple Garden":"FP"};
+const shocks=["Blood Crypt","Watery Grave","Hallowed Fountain","Godless Shrine","Sacred Foundry","Steam Vents","Overgrown Tomb","Breeding Pool","Stomping Ground","Temple Garden"];
+const shock=n=>shocks.includes(n);
+const late=(s,n)=>n==="Undercity Sewers" || n==="Starting Town" && s.turn>3;    // enters tapped
 function* landMoves(s) {
   if(!s.extra || !s.landDrop || !slow(s)) return;
-  for(const n of unique(s.hand.filter(isLand))) {
-    if(shock(n)) {
-      yield {kind:"land",n,tapped:true};
-      if(s.life>2) yield {kind:"land",n,life:2};
-    } else yield {kind:"land",n,tapped:n==="Starting Town" && s.turn>3};
+  const own=unique(s.hand.filter(isLand)).map(n=>({n}));
+  const taken=unique(s.lent.filter(x=>x.from==="grasp" && isLand(x.n)).map(x=>x.n)).map(n=>({n,from:"grasp"}));    // Grasp says "play"
+  for(const x of [...own,...taken]) {
+    if(shock(x.n)) {
+      yield {kind:"land",...x,tapped:true};
+      if(s.life>2) yield {kind:"land",...x,life:2};
+    } else yield {kind:"land",...x,tapped:late(s,x.n)};
   }
 }
 // A fetchland already on the initial battlefield stands for the dual it
@@ -579,13 +840,17 @@ function* fetchMoves(s) {
       if(shock(find)) {
         yield {kind:"fetch",n,find,life:1,tapped:true};
         if(s.life>3) yield {kind:"fetch",n,find,life:3};
-      } else yield {kind:"fetch",n,find,life:1};
+      } else yield {kind:"fetch",n,find,life:1,...(late(s,find)?{tapped:true}:{})};
     }
   }
 }
 function playLand(s,m) {
   if(m.kind==="land") {
-    remove(s.hand,m.n);
+    if(m.from==="grasp") {
+      const x=s.lent.find(x=>x.n===m.n && x.from==="grasp");
+      s.lent=s.lent.filter(y=>y!==x);
+      s.loan.push({n:m.n,who:x.who});
+    } else remove(s.hand,m.n);
     s.landDrop=false;
     if(has(s,"City of Traitors")) leave(s,"City of Traitors");
     if(fetchTypes[m.n]) s.newFetch=m.n;
@@ -604,7 +869,7 @@ function playLand(s,m) {
 // A commander that dies may stay in the graveyard (fuel or an escape for
 // Breach) instead of returning to the command zone. Every such move has a
 // second version with gy:true.
-const zoned=n=>n===R || n===S;
+const zoned=n=>cmd.includes(n);
 function mayBury(s,m) {
   if(exile(s)) return false;
   if(zoned(m.sac)) return true;
@@ -621,15 +886,20 @@ function mayBury(s,m) {
     !(q.n==="Pyroblast" && !color(q.aim).includes("U"));
 }
 function* moves(s,quick=false,want=null) {
+  // Samut gives our own instants and sorceries split second.
+  const split=has(s,samut) && !free(s) && s.stack.some(q=>q.spell && !q.foe && !permanent(q.n));
   for(const m of plainMoves(s,quick,want)) {
+    if(split && !["resolve","decline","foe","tap","led","treasure","guide","mantle","tower","drum","rain","relic","wall","star"].includes(m.kind)) continue;
     yield m;
     if(mayBury(s,m)) yield {...m,gy:true};
   }
 }
 function* plainMoves(s,quick,want) {
   if(s.lost || s.win) return;
-  if(s.stack.length && (!want || want.kind==="resolve" || want.kind==="decline")) yield* resolution(s,s.stack.at(-1),quick,want);
-  if(want?.kind==="resolve" || want?.kind==="decline" || s.stack.at(-1)?.kind==="allocate") return;
+  const answer=s.foe?.length && reply(s);
+  if(answer) {if(!want || want.kind==="foe") yield answer;}
+  else if(s.stack.length && (!want || want.kind==="resolve" || want.kind==="decline")) yield* resolution(s,s.stack.at(-1),quick,want);
+  if(want?.kind==="resolve" || want?.kind==="decline" || want?.kind==="foe" || s.stack.at(-1)?.kind==="allocate") return;
   if(!free(s) && want?.kind!=="cast") {
     yield* abilities(s,quick,want);
     if(!want || want.kind==="turn") yield* turns(s,quick,want);
@@ -643,13 +913,13 @@ function* plainMoves(s,quick,want) {
 function legalMoves(s) {return Array.from(moves(s));}
 function clone(s) {
   const t={...s};
-  for(const k of ["board","tapped","sick","hand","grave","library","hidden","top","playable","stack","mana","ops","random","gaps","kept"])
+  for(const k of ["board","tapped","sick","hand","grave","library","hidden","top","playable","stack","mana","ops","random","gaps","kept","drew","lent","loan"])
     t[k]=s[k].slice();
   return t;
 }
 function add(s,c,count=1) {
   if(!c) return;
-  if(c==="CC" || c==="CCC" || c==="BB") s.mana.push(...c.split(""));
+  if(/^(.)\1+$/.test(c)) s.mana.push(...c.split(""));
   else for(let i=0;i<count;i++) s.mana.push(c);
   s.mana.sort();
 }
@@ -681,15 +951,70 @@ function leave(s,n,where="grave") {
   if(n==="Chrome Mox") s.chrome="";
   if(n==="Gemstone Caverns") s.luck=false;
   if(n==="Chromatic Star" && where==="grave" && !exile(s)) push(s,{kind:"draw",n});
+  // With our own copy and a borrowed one, ours goes first: that is the one that helps us.
+  const loan=s.loan.length ? s.loan.filter(x=>x.n===n) : [];
+  if(loan.length>s.board.filter(x=>x===n).length) {
+    s.loan=s.loan.filter(x=>x!==loan[0]);
+    if(where==="grave" || where==="yard") giveBack(s,n,loan[0].who);
+    return true;
+  }
   if(token(n) || zoned(n) && where!=="hand" && where!=="yard") return;
   if(where==="hand") s.hand.push(card(n));
   if(where==="grave" || where==="yard") bury(s,n);
+}
+// Main phase -> end step with Necropotence (or Necrodominance): pay k life and pick up these k cards.
+function toEnd(state,cards) {
+  const s=clone(state);
+  if(has(s,B)) leave(s,B);               // its sacrifice trigger
+  if(has(s,"Glimmervoid") && !artifactCount(s)) leave(s,"Glimmervoid");
+  for(const x of s.lent) if(x.from==="betrayal") giveBack(s,x.n,x.who);
+  s.lent=s.lent.filter(x=>x.from==="grasp");
+  s.main=false; s.landDrop=false; s.mana=[]; s.stack=[]; s.picked=true;
+  s.life-=cards.length;
+  for(const n of cards) {remove(s.library,n);s.hand.push(n);}
+  s.top=s.top.slice(cards.length);
+  return s;
 }
 function enter(s,n) {
   s.board.push(n);
   if(isCreature(n)) s.sick.push(n);
   if(isArtifact(n) && s.tapped.includes(G)) remove(s.tapped,G);
+  if(s.loan.length && legendaryToo(n) && s.board.filter(x=>x===n).length>1) leave(s,n);   // legend rule: keep the new one
   if(n===O) push(s,{kind:"oracle",n});
+  if(n===tataru) push(s,{kind:"draw",n});
+  if(n===ranger) push(s,{kind:"seek",n});
+  if(n===bowmasters) gain(s,n,{army:true});
+}
+function arrive(s,n,use) {
+  if(n==="Mox Diamond" && !use) {bury(s,n);return;}
+  if(n==="Mox Diamond") discard(s,use);
+  enter(s,n);
+  if(n==="Chrome Mox" && use) {remove(s.hand,use);s.chrome=unique(color(use).split("")).join("");}
+}
+// Triggers that make something, one entry per card however many opponents set it off.
+function gain(s,n,x) {
+  const i=s.stack.findIndex(q=>q.kind==="gain" && q.n===n);
+  if(i<0) push(s,{kind:"gain",n,...x});
+  else if(x.count && !x.tapped) s.stack[i]={...s.stack[i],count:s.stack[i].count+x.count};
+}
+// An opponent (0 to 2) draws k cards in our turn. They never pay for Smothering Tithe.
+const gone=99;
+function foeDrew(s,i,k) {
+  const was=s.drew[i];
+  if(was===gone || !k) return;
+  if(has(s,tataru) && s.drew.every(x=>!x)) gain(s,tataru,{count:1,tapped:true});
+  s.drew[i]=Math.min(gone-1,was+k);
+  if(has(s,tithe)) gain(s,tithe,{count:k});
+  if(was<2 && was+k>=2) {
+    if(has(s,splendor)) gain(s,splendor,{count:1});
+    if(has(s,mastermind)) push(s,{kind:"draw",n:mastermind});
+  }
+  if(has(s,bowmasters) && !has(s,army)) gain(s,bowmasters,{army:true});
+}
+function foeDraws(s,i) {
+  if(!s.ops[i]) s.drew[i]=gone;            // they lose
+  else {s.ops[i]--;s.hands[i]++;foeDrew(s,i,1);}
+  if(s.drew.every(k=>k===gone)) s.win="deck-out, immediate";
 }
 function treasure(s,k=1) {for(let i=0;i<k;i++) enter(s,T);}
 function takeCards(s,take,count,where,source) {
@@ -741,41 +1066,76 @@ function cast(s,m) {
     for(const f of m.fuel || []) leaveGrave(s,f);
   }
   if(from==="exile") remove(s.playable,card(n));
+  let who;
+  if(borrowed(from)) {
+    const x=s.lent.find(x=>x.n===card(n) && x.from===from);
+    who=x.who; s.lent=s.lent.filter(y=>y!==x);
+  }
   if(from==="free") s.stack.pop();
-  if(from==="command") {if(n===R) s.rog++; else s.sil++;}
+  if(from==="command") {if(n===cmd[0]) s.rog++; else s.sil++;}
   const triggers=s.stack.length;
   if(m.sac) leave(s,m.sac,m.gy?"yard":"grave");
   if(m.discard) discard(s,m.discard);
   if(m.bounce) leave(s,m.bounce,"hand");
   for(const x of m.pitch || []) remove(s.hand,x);
   const pending=s.stack.splice(triggers);
-  const q={...m,spell:true};
+  const q={...m,spell:true,...(who===undefined?{}:{lent:who})};
   push(s,q);
   const id=s.serial;
   s.stack.push(...pending);
   if(has(s,I)) add(s,"R");
   if(has(s,A) && !permanent(n)) treasure(s);
+  if(s.storm===1 && has(s,"Lotho, Corrupt Shirriff")) {s.life--;treasure(s);}
   if(has(s,V) && !isCreature(n)) for(const x of [V,bird]) if(s.tapped.includes(x)) remove(s.tapped,x);
   if((n===F || n==="Flusterstorm") && s.storm) push(s,{kind:"storm",n,count:s.storm,on:m.on,target:m.target});
   if(has(s,X) && !m.pay.length) push(s,{kind:"bauble",n:X,on:id});
   s.storm++;
 }
-function counter(s,id,force=false,toExile=force,gy=false) {
+function counter(s,id,force=false,toExile=force,gy=false,copies=1) {
   const i=s.stack.findIndex(x=>x.id===id);
   if(i<0) return false;
   const q=s.stack[i];
+  if(q.foe) {
+    if(!force && (q.copies || 1)>copies) s.stack[i]={...q,copies:q.copies-copies};
+    else s.stack.splice(i,1);
+    return true;
+  }
   if(!force && (has(s,"Hexing Squelcher") || q.n==="Hexing Squelcher")) return true;
   s.stack.splice(i,1);
-  if(q.spell && !q.copy && !toExile && (gy || !zoned(q.n))) bury(s,q.n);
+  if(q.spell && !q.copy && !toExile && q.lent!==undefined) giveBack(s,q.n,q.lent);
+  else if(q.spell && !q.copy && !toExile && (gy || !zoned(q.n)) && !q.back) bury(s,q.n);
   return true;
 }
 function resolve(s,m) {
   const q=s.stack.pop(), n=q.n;
+  if(q.foe) {foeResolve(s,q,m);return;}
   if(q.kind==="discard") {
     if(q.pending) leaveGrave(s,n);
     return;
   }
   if(q.kind==="bauble") {counter(s,q.on,false,false,m.gy);return;}
+  if(q.kind==="zone") {s.flash=true;return;}
+  if(q.kind==="gain") {
+    if(q.army) {if(!has(s,army)) enter(s,army);}
+    else {treasure(s,q.count);if(q.tapped) s.tapped.push(T);}
+    return;
+  }
+  if(q.kind==="shaman") {if(s.grave.includes(q.target)) {leaveGrave(s,q.target);add(s,any);} return;}
+  if(q.kind==="key") {if(s.tapped.includes(q.target)) remove(s.tapped,q.target);return;}
+  if(q.kind==="break") {takeCards(s,m.take,1,"play",n);return;}
+  if(q.kind==="pour") {
+    if(q.both.includes(0)) {
+      if(!size(s) || s.pact) s.lost=true;
+      else takeCards(s,m.take,1,"draw",n);
+    }
+    for(const t of q.both) if(t) foeDraws(s,t-1);
+    return;
+  }
+  if(q.kind==="sisay") {
+    s.top=[];
+    if(m.find) {remove(s.library,m.find);enter(s,m.find);}
+    return;
+  }
   if(q.kind==="untap") {if(s.tapped.includes(n)) remove(s.tapped,n);return;}
   if(q.kind==="grisel") {if(s.lucky) refill(s,n); else s.gaps.push(n+" refill");return;}
   if(q.kind==="oracle") {
@@ -799,7 +1159,8 @@ function resolve(s,m) {
     if(has(s,q.target)) leave(s,q.target,"hand");
     return;
   }
-  if(q.kind==="draw" || n===W || n==="Gitaxian Probe") {
+  if(q.kind==="draw" || n===W || n==="Gitaxian Probe" || n==="Manamorphose") {
+    if(n==="Manamorphose") add(s,any,2);
     if(n===W) s.flash=true;
     if(!size(s) || s.pact) s.lost=true;
     else takeCards(s,m.take,1,"draw",n);
@@ -827,7 +1188,7 @@ function resolve(s,m) {
       if(s.lucky && !known) s.random.push(n+" finds "+m.find);
       }
     }
-  } else if(tutors.includes(n) && (n!=="Wishclaw Talisman" || q.kind==="wish")) {
+  } else if(tutors.includes(n) && seeks(q)) {
     s.top=[];
     if(m.find) {
       if(topTutors.includes(n)) s.top=[m.find];
@@ -844,6 +1205,7 @@ function resolve(s,m) {
     }
     if(q.kind==="wish" && has(s,n)) leave(s,n,"opponent");
     if(n==="Vampiric Tutor" || n==="Imperial Seal") s.life-=2;
+    if(n==="Summoner's Pact") s.owe=(s.owe || 0)+1;
 
   } else if(q.kind==="horn" || n===J) {
     if(q.mode==="mana" || q.mode==="both") add(s,"R",s.hands[q.target-1]);
@@ -853,7 +1215,44 @@ function resolve(s,m) {
   else if(n==="Culling the Weak") add(s,"B",4);
   else if(n==="Infernal Plunge") add(s,"R",3);
   else if(n==="Seething Song") add(s,"R",5);
-  else if(n==="Pyretic Ritual") add(s,"R",3);
+  else if(n==="Strike It Rich") treasure(s);
+  else if(byHand.includes(n)) s.gaps.push(n);
+  else if(n==="Dramatic Reversal") s.tapped=s.tapped.filter(isLand);
+  else if(n==="Culling Ritual") {        // only our own side: what the opponents have is unknown
+    const hit=s.board.filter(x=>!isLand(x) && (token(x) || mv(x)<=2));
+    for(const x of hit) leave(s,x);
+    add(s,"BG",hit.length);
+  }
+  else if(n==="Entomb") {
+    s.top=[];
+    if(m.find) {remove(s.library,m.find);bury(s,m.find);}
+  }
+  else if(n==="Neoform") {
+    s.top=[];
+    if(m.find) {remove(s.library,m.find);enter(s,m.find);}
+  }
+  else if(n==="Reanimate" || n===sevinne || n==="Noxious Revival") {
+    const x=q.target;
+    if(s.grave.includes(x)) {
+      leaveGrave(s,x);
+      if(n==="Noxious Revival") {s.library.push(x);s.top.unshift(x);}
+      else if(n==="Reanimate") {s.life-=mv(x);enter(s,x);}
+      else arrive(s,x,m.use);
+    }
+    if(m.twin) {
+      push(s,{kind:"copy",n,spell:true,copy:true,target:m.twin});
+      if(has(s,A)) treasure(s);
+    }
+  }
+  else if(n==="Snap") {
+    if(has(s,q.target)) leave(s,q.target,"hand");
+    for(const x of m.lands || []) if(s.tapped.includes(x)) remove(s.tapped,x);
+  }
+  else if(n==="Crop Rotation") {
+    s.top=[];
+    if(m.find) {remove(s.library,m.find);s.board.push(m.find);if(m.tapped) s.tapped.push(m.find);}
+  }
+  else if(n==="Pyretic Ritual" || n==="Desperate Ritual") add(s,"R",3);
   else if(n==="Rite of Flame") add(s,"R",2+s.grave.filter(x=>x===n).length);
   else if(n==="Rain of Filth") s.rain=true;
   else if(n===Y) s.will=true;
@@ -870,17 +1269,18 @@ function resolve(s,m) {
   } else if(n==="Flare of Duplication") {
     const original=s.stack.find(x=>x.id===q.on);
     if(original) {
-      push(s,{...original,kind:"copy",copy:true,...(m.target!==undefined?{target:m.target}:{}),
+      push(s,{...original,kind:"copy",copy:true,foe:false,...(m.target!==undefined?{target:m.target}:{}),
         ...(m.on?{on:m.on,aim:m.aim}:{}),...(m.mode?{mode:m.mode}:{})});
       if(has(s,A)) treasure(s);
     }
   } else if(counters.includes(n)) {
     if(n==="Mindbreak Trap") for(const id of q.ons) counter(s,id,true);
     if(q.target && has(s,q.target) && color(q.target).includes("U")) leave(s,q.target,m.gy?"yard":"grave");
-    if(q.on && !m.pay && !(n==="Pyroblast" && !color(q.aim).includes("U"))) {
-      const hit=counter(s,q.on,n==="Mindbreak Trap",["Mindbreak Trap","Force of Negation"].includes(n),m.gy);
-      if(hit && n==="An Offer You Can't Refuse") treasure(s,2);
-      if(hit && n==="Swan Song") enter(s,bird);
+    const theirs=!!s.stack.find(x=>x.id===q.on)?.foe;
+    if(q.on && !m.pay && !(n==="Pyroblast" && !theirs && !color(q.aim).includes("U"))) {
+      const hit=counter(s,q.on,n==="Mindbreak Trap",["Mindbreak Trap","Force of Negation"].includes(n),m.gy,q.copies || 1);
+      if(hit && !theirs && n==="An Offer You Can't Refuse") treasure(s,2);
+      if(hit && !theirs && n==="Swan Song") enter(s,bird);
       if(hit && n==="Pact of Negation") s.debt++;
     }
   } else if(n==="Wheel of Fortune" || n==="Windfall") {
@@ -898,8 +1298,8 @@ function resolve(s,m) {
      } else if(n!=="Ad Nauseam" && has(s,q.target)) {
       const scramble=n==="Reality Scramble";
       const target=q.target;
-      leave(s,target,scramble || n==="Transmogrify"?"exile":m.gy?"yard":"grave");
-      if(scramble && ![R,S,T].includes(target)) s.library.push(card(target));
+      const theirs=leave(s,target,scramble || n==="Transmogrify"?"exile":m.gy?"yard":"grave");
+      if(scramble && !zoned(target) && target!==T && !theirs) s.library.push(card(target));
       const candidates=s.library.filter(x=>isCreature(target) && isCreature(x) ||
         scramble && (isArtifact(target) && isArtifact(x) || isLand(target) && isLand(x) ||
           enchantments.includes(target) && enchantments.includes(x)));
@@ -913,16 +1313,26 @@ function resolve(s,m) {
       s.top=[];
     } else s.gaps.push(n+" refill");
   } else if(permanent(n)) {
-    if(n==="Mox Diamond" && !m.use) bury(s,n);
-    else {
-      if(n==="Mox Diamond") discard(s,m.use);
-      enter(s,n);
-      if(n==="Chrome Mox" && m.use) {remove(s.hand,m.use);s.chrome=unique(color(m.use).split("")).join("");}
+    if(q.lent!==undefined && !q.copy) {
+      if(n==="Mox Diamond" && !m.use) {giveBack(s,n,q.lent);return;}
+      s.loan.push({n,who:q.lent});
     }
+    arrive(s,n,m.use);
     return;
-  } else if(["Commandeer","Misdirection","Deflecting Swat"].includes(n)) { /* our own spell, same targets: no effect */
+  } else if(redirects.includes(n)) {
+    // Our own spell keeps its targets: no effect. Their counterspell is turned away from our spell,
+    // except Mental Misstep, which needs another one-mana spell to point at.
+    const i=s.stack.findIndex(x=>x.id===q.on && x.foe && !x.copy);
+    if(i>=0 && n==="Commandeer") s.stack[i]={...s.stack[i],mine:true};
+    if(i>=0 && m.to) s.stack[i]={...s.stack[i],on:m.to,ons:undefined,aim:m.aim};
+    else if(i>=0 && s.stack[i].n!==misstep) s.stack[i]={...s.stack[i],on:0,ons:undefined,aim:""};
+    else if(i>=0 && s.stack[i].foe) {
+      const y=newAim(s,s.stack[i]);
+      if(y) s.stack[i]={...s.stack[i],on:y.id,aim:y.n};
+    }
   } else if(omitted.includes(n)) s.gaps.push(n);
-  if(q.spell && !q.copy && n!=="Mnemonic Betrayal") bury(s,n);
+  if(q.spell && !q.copy && q.lent!==undefined) {if(n!=="Mnemonic Betrayal") giveBack(s,n,q.lent);}
+  else if(q.spell && !q.copy && !q.back && n!=="Mnemonic Betrayal") bury(s,n);
 }
 function refill(s,n) {
   s.win="possible refill";
@@ -934,18 +1344,26 @@ function applyMove(state,m) {
   s.life-=m.life || 0;
   switch(m.kind) {
     case "cast": cast(s,m); break;
+    case "foe": foeCast(s,m); break;
     case "turn": beginTurn(s,m);break;
     case "upkeep": finishUpkeep(s,m);break;
     case "land": case "fetch": playLand(s,m);break;
     case "decline": case "resolve": resolve(s,m); break;
     case "pass": s.win="deck-out, pass the turn"; break;
-    case "guide": remove(s.hand,m.n); add(s,"R"); break;
+    case "guide": remove(s.hand,m.n); add(s,m.n==="Elvish Spirit Guide"?"G":"R"); break;
     case "necro": s.life--; takeCards(s,m.take,1,"exile",N); break;
     case "led":
       leave(s,L);
       for(const n of s.hand.slice()) discard(s,n);
       add(s,m.c,3); break;
-    case "rain": case "treasure": case "star": leave(s,m.n); add(s,m.c); break;
+    case "relic": s.tapped.push(m.target); add(s,m.c); break;
+    case "pour": case "sisay": push(s,m); break;
+    case "shaman": case "key": s.tapped.push(m.n); push(s,m); break;
+    case "break": leave(s,T); push(s,m); break;
+    case "zone": s.tapped.push(m.n); push(s,m); leave(s,m.n); break;
+    case "rain": case "treasure": case "star": case "wall":
+      if(m.kind==="treasure") remove(s.board,T); else leave(s,m.n);   // leave() would give up a tapped Treasure first
+      add(s,m.c); break;
     case "tap": case "mantle": case "tower": case "drum":
       s.tapped.push(m.n);
       if(m.n==="Lotus Petal") leave(s,m.n);
@@ -968,6 +1386,7 @@ function applyMove(state,m) {
   return s;
 }
 function name(m) {
+  if(m.kind==="foe") return "opponent casts "+m.n+" (target "+m.aim+")";
   const target = m.target===0?"self":typeof m.target==="number"?"opponent "+m.target:m.target;
   const details = [];
   if(m.keep) details.push("keep "+m.keep.join(", "));
@@ -980,6 +1399,10 @@ function name(m) {
   if(m.gy) details.push("commander stays in the graveyard");
   if(m.bounce) details.push("return "+m.bounce);
   if(m.pitch) details.push("exile "+m.pitch.join(", "));
+  if(m.twin) details.push("copy for "+m.twin);
+  if(m.lands?.length) details.push("untap "+m.lands.join(", "));
+  if(m.both) details.push("players "+m.both.join(", "));
+  if(m.back) details.push("flashback");
   if(m.fuel) details.push("exile "+m.fuel.join(", "));
   if(m.dash) details.push("dash");
   if(m.aim || target) details.push("target "+(m.aim || target));
@@ -1107,7 +1530,7 @@ function describe(line,position=null,lucky=false) {
       const pending=s?.stack.some(x=>x.kind==="discard" && x.pending);
       if(pending && !above) addText("Hold priority above the Necropotence discard triggers");
       above=!!pending;
-      action=(m.fuel?"Escape ":m.from==="free"?"Cast for free ":m.from==="command"?"Cast from the command zone ":"Cast ")+n;
+      action=(m.back?"Flash back ":m.fuel?"Escape ":m.from==="free"?"Cast for free ":m.from==="command"?"Cast from the command zone ":"Cast ")+n;
       if(m.aim) action+=" targeting "+m.aim;
       if(m.target!==undefined) action+=" targeting "+target(m.target);
       if(m.mode) action+=" ("+m.mode+")";
@@ -1120,6 +1543,13 @@ function describe(line,position=null,lucky=false) {
       if(m.pay?.length) action+=" [pay "+m.pay.join(" ")+"]";
       if(n===F && s) action+=" with storm "+s.storm;
       if(!s) stack.push(m);
+    } else if(m.kind==="foe") {
+      action="The opponent casts "+n+" on "+m.aim;
+      if(!s) stack.push({n,foe:true});
+    } else if(m.kind==="resolve" && q?.foe) {
+      const hit=s && (q.ons || [q.on]).some(id=>s.stack.some(x=>x.id===id) && !t.stack.some(x=>x.id===id));
+      action=m.pay?"Pay "+m.pay.length+" for "+n:hit?q.aim+(n===trap?" is exiled":" is countered"):"";
+      if(!s) stack.pop();
     } else if(m.kind==="turn") {
       action="Take the extra turn keeping "+m.keep.join(", ");
       above=false;
@@ -1172,7 +1602,13 @@ function describe(line,position=null,lucky=false) {
       if(!s && !m.copies && q?.n===n) stack.pop();
     } else if(m.kind==="led") action="Crack LED for "+m.c.repeat(3)+", discarding the hand";
     else if(m.kind==="pass") action="All three libraries are empty. Pass the turn";
-    else if(m.kind==="guide") action="Exile Simian Spirit Guide for R";
+    else if(m.kind==="guide") action="Exile "+n+" for "+(n==="Elvish Spirit Guide"?"G":"R");
+    else if(m.kind==="pour") action="Activate "+n+": "+m.both.map(target).join(" and ")+" draw";
+    else if(m.kind==="sisay") action="Activate Sisay";
+    else if(m.kind==="shaman") action="Tap Deathrite Shaman, exiling "+m.target;
+    else if(m.kind==="key") action="Untap "+m.target+" with "+n;
+    else if(m.kind==="break") action="Sacrifice a Treasure to Professional Face-Breaker";
+    else if(m.kind==="zone") action="Pay 1 and sacrifice Emergence Zone for flash";
     else if(m.kind==="wish") action="Pay 1 and activate Wishclaw Talisman";
     else if(m.kind==="station") action="Activate Grinding Station, sacrificing "+m.sac;
     else if(m.c) action=(m.kind==="tap" && n!=="Lotus Petal"?"Tap ":"Use ")+n+
@@ -1191,7 +1627,7 @@ function describe(line,position=null,lucky=false) {
   for(let i=0;i<out.length;i+=4) paragraphs.push(out.slice(i,i+4).join(" "));
   return paragraphs.join("\n\n");
 }
-const api={describe,fortunes,keepMove,manaSource,certificate,wheelImpossible,mayBury,initial,legalMoves,moves,applyMove,name,replay,size,devotion,decked,has,fast,graveAccess,
+const api={byHand,bury,foeDrew,flashbacks,other,setup,hybrid,talismans,dorks,shock,fetchTypes,dualTypes,legendary,get any(){return any;},get cmd(){return cmd;},lands:Object.keys(landMana),idle,toEnd,describe,fortunes,keepMove,manaSource,certificate,wheelImpossible,mayBury,reply,initial,legalMoves,moves,applyMove,name,replay,size,devotion,decked,has,fast,graveAccess,
   costs,mv,isLand,isArtifact,isCreature,permanent,instant,topTutors,tutors,refills,omitted,
   R,S,O,F,B,L,N,D,V,W,A,I,T,G,M,P,C,J,H,X,Y,blank,bird,color};
 if(typeof module!=="undefined" && module.exports) module.exports=api;
