@@ -218,6 +218,6 @@ function rewind(b,names){
     life:b.life+drew.length,storm:Math.max(0,(b.storm||0)-1-paid.length),rograkh:b.rograkh||paid.includes("Culling the Weak"),
     permanents:b.permanents.filter(x=>x.name!==N).map(x=>({...x,tapped:x.tapped&&["Mana Vault","Grim Monolith"].includes(x.name)}))};
 }
-const api={start,rewind,moves,step,bestPays,enchantment};
+const api={start,shuffle:settle,rewind,moves,step,bestPays,enchantment};
 if(typeof module!=="undefined"&&module.exports) module.exports=api; else root.NecroPlay=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

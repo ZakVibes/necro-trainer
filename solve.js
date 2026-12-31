@@ -2403,12 +2403,63 @@ function prefer(a,b) {
 module.exports={shorten,prefer};
 
 };
+mods["./refill"]=function(module,require){"use strict";
+// A line that ends in a refill (Ad Nauseam, a wheel, Griselbrand) is only a gamble if the new cards can win.
+// Deal the refill from shuffled libraries and look for a guaranteed win from there; one hit is enough.
+const e=require("./engine");
+const wheels=["Wheel of Fortune","Windfall"];
+function shuffled(s,rnd) {
+  const a=s.library.filter(n=>!s.top.includes(n));
+  for(let i=a.length-1;i>0;i--) {const j=Math.floor(rnd()*(i+1));[a[i],a[j]]=[a[j],a[i]];}
+  return s.top.concat(a);
+}
+// s = just before the refill resolves, m = that move. Null: this refill kills us.
+function deal(s,m,rnd) {
+  const t=e.applyMove(s,m), order=shuffled(t,rnd);
+  t.win=null;t.top=[];
+  const draw=n=>{t.library.splice(t.library.indexOf(n),1);t.hand.push(n);};
+  if(m.n==="Ad Nauseam") {
+    // Stop at the last moment: the kindest play, so a refill is never thrown out unfairly.
+    for(const n of order) {if(t.life-e.mv(n)<=0) break;t.life-=e.mv(n);draw(n);}
+    return t;
+  }
+  const count=m.n==="Windfall"?Math.max(s.hand.length,...s.hands):7;
+  if(count>order.length) return null;
+  if(wheels.includes(m.n)) {
+    const old=t.hand;t.hand=[];
+    if(!t.will && !e.has(t,e.D)) for(const n of old) {
+      t.grave.push(n);
+      if(e.has(t,e.N)) t.stack.push({kind:"discard",n,pending:true,id:++t.serial});
+    }
+    t.ops=t.ops.map(k=>Math.max(0,k-count));t.hands=t.hands.map(()=>count);
+    for(const i of [0,1,2]) if(s.ops[i]>=count) e.foeDrew(t,i,count);else t.drew[i]=99;
+  }
+  order.slice(0,count).forEach(draw);
+  return t;
+}
+// search(position) -> a guaranteed line or null. Returns {wins,tries}; stops after `enough` wins.
+function check(p,line,deadline,search,enough=1,tries=60) {
+  let s=e.initial(p,true),seed=1;
+  const rnd=()=>{seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;};
+  for(const m of line.slice(0,-1)) s=e.applyMove(s,m);
+  const out={wins:0,tries:0};
+  while(out.tries<tries && out.wins<enough && performance.now()<deadline) {
+    const t=deal(s,line.at(-1),rnd);
+    out.tries++;
+    if(t && !t.lost && search({state:t})) out.wins++;
+  }
+  return out;
+}
+module.exports={check,deal};
+
+};
 mods["./solver"]=function(module,require){"use strict";
 const e=require("./engine");
 const endStep=require("./end-step");
 const combo=require("./combo");
 const fortune=require("./fortune");
 const {prefer,shorten}=require("./shorten");
+const refill=require("./refill");
 const {R,S,O,F,B,L,N,D,V,W,A,I,T,G,P,C,J,X,Y}=e;
 const offer="An Offer You Can't Refuse";
 const wheels=["Wheel of Fortune","Windfall"];
@@ -2730,6 +2781,11 @@ function exhaustive(p,lucky,deadline,stats) {
   if(pass && !stopped && !gaps.size) pass.proof="Exhausted all wheel continuations";
   return {result:result || pass || conditional,complete:!stopped,gaps:[...gaps]};
 }
+// After a refill: a quick look for a guaranteed win with the cards that came.
+function afterwards(p,ms=700) {
+  const end=performance.now()+ms, stats={nodes:0,scale:1};
+  return combo.opening(p,performance.now()+ms*0.4) || hunt(p,false,end,stats);
+}
 function solve(p,ms=3000) {
   const start=performance.now(), end=start+ms, stats={nodes:0,scale:Math.min(8,Math.max(1,ms/8000))};
   function done(verdict,reason,line=[],extra={}) {
@@ -2786,10 +2842,19 @@ function solve(p,ms=3000) {
   }
   const route=!small && combo.setup(p,true,Math.min(end,performance.now()+ms*0.12),canonical,stats,true);
   const second=small?exhaustive(p,true,end,stats):{result:prefer(route,hunt(p,true,route?Math.min(end,performance.now()+ms*0.06):hasFortune?start+ms*0.88:end,stats,front?.exits))};
-  if(!second.result && !small && hasFortune) second.result=fortune.search(p,true,end,canonical,stats,hunt);
-  if(!second.result && front?.pass) second.result={line:lineOf(front.pass)};
-  if(!second.result && front?.conditional) second.result={line:lineOf(front.conditional)};
-  if(second.result) return success(second.result,true);
+  // A refill nobody wins from is not an answer: deal it a few times first. (Searching on after one is no proof of a loss.)
+  const real=found=>{
+    if(!found) return null;
+    if(!e.replay(p,found.line,true).win.includes("possible refill")) return found;
+    if(refill.check(p,found.line,performance.now()+Math.max(1000,ms*0.12),afterwards).wins) return found;
+    second.complete=false;
+    return null;
+  };
+  let lucky=real(second.result);
+  if(!lucky && !small && hasFortune) lucky=real(fortune.search(p,true,Math.max(end,performance.now()+ms*0.06),canonical,stats,hunt));
+  if(!lucky && front?.pass) lucky={line:lineOf(front.pass)};
+  if(!lucky && front?.conditional) lucky=real({line:lineOf(front.conditional)});
+  if(lucky) return success(lucky,true);
   if(second.complete) {
     const gaps=second.gaps;
     if(state.board.includes("Fellwar Stone") && !state.fellwar) gaps.push("Fellwar Stone colors");
@@ -2799,7 +2864,7 @@ function solve(p,ms=3000) {
   }
   return done("UNSURE","Search budget exhausted without a proof");
 }
-module.exports={solve,exhaustive,canonical};
+module.exports={solve,exhaustive,canonical,afterwards};
 
 
 
