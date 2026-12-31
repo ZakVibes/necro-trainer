@@ -64,9 +64,9 @@ const askSome=(title,cards,k,start=[])=>ask(title,(d,end)=>{
   for(const n of start){const i=cards.findIndex((c,j)=>c===n&&!on.has(j));if(i>=0)on.add(i);}
   cards.forEach((n,i)=>els.push(cardEl(n,{strip:true,onclick:()=>{on.has(i)?on.delete(i):on.size<k&&on.add(i);sync();}})));
   d.append(el("div",{className:"opts"},...els));btn.onclick=()=>end([...on].map(i=>cards[i]));sync();return[btn];});
-const askNumber=(title,max,start)=>ask(title,(d,end)=>{
-  const go=()=>end(Math.max(1,Math.min(max,Math.round(+r.value)||1)));
-  const r=el("input",{type:"number",min:1,max,value:start,style:"font:inherit;width:90px;padding:6px"});
+const askNumber=(title,max,start,least=1)=>ask(title,(d,end)=>{
+  const go=()=>end(Math.max(least,Math.min(max,Math.round(+r.value)||least)));
+  const r=el("input",{type:"number",min:least,max,value:start,style:"font:inherit;width:90px;padding:6px"});
   r.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();go();}};r.onfocus=()=>r.select();
   d.append(el("p",{},r," of "+max));
   return[el("button",{textContent:"OK",onclick:go})];});
@@ -85,7 +85,7 @@ function costLabel(m){
   if(m.dash)a.push("dash");if(m.back)a.push("flashback");return (a.join(", ")||"for free").replace(/^./,x=>x.toUpperCase());}
 const verb={cast:"Cast",guide:"Exile from your hand for mana",wall:"Sacrifice for mana",relic:"Tap a legendary creature for mana",zone:"Pay 1 and sacrifice: cast spells as though they had flash",led:"Crack for mana, discarding your hand",rain:"Sacrifice for B (Rain of Filth)",treasure:"Sacrifice for mana",star:"Sacrifice for mana, then draw",
   tap:"Tap for mana",mantle:"Tap for mana with Paradise Mantle",tower:"Sacrifice a creature for BB",drum:"Tap a creature for mana",wish:"Tutor with Wishclaw Talisman",station:"Mill three",draw:"Draw a card",
-  equip:"Equip",untap:"Untap for 4",grisel:"Pay 7 life, draw seven",horn:"Discard a card, exile two to play",channel:"Channel: return a permanent",land:"Play as a land",fetch:"Crack the fetchland",
+  equip:"Equip",untap:"Untap for 4",grisel:"Pay 7 life, draw seven",necro:"Pay life: exile cards face down until your next end step",horn:"Discard a card, exile two to play",channel:"Channel: return a permanent",land:"Play as a land",fetch:"Crack the fetchland",
   pour:"Players draw a card",shaman:"Exile a land from your graveyard for mana",break:"Sacrifice a Treasure: exile a card to play",sisay:"Find a legendary permanent",key:"Untap an artifact",
   resolve:"Resolve it",decline:"Put it into your hand"};
 const FIELDS=[
@@ -141,7 +141,14 @@ async function narrow(list){
   if(m.pick){const f=await askSome(short(m.n)+": find "+m.pick+" cards",s.library.slice().sort(),m.pick);return f?{...m,names:f}:null;}
   if(m.kind==="vault"&&!m.more){const f=await askSome("Put them on top: click the top card first",s.vault,s.vault.length);return f?{...m,names:f}:null;}
   if(m.kind==="brain"){const f=await askSome("Put back two cards: click the top card first",s.hand.slice().sort(),2);return f?{...m,names:f}:null;}
-  if(m.kind==="pickup"){const max=Math.min(s.life-1,s.library.length),k=await askNumber("Pay how much life?",max,Math.max(1,max-7));return k?{...m,k}:null;}
+  if(m.kind==="pickup"){
+    const least=s.down.length?0:1,max=E.has(s,E.N)||E.has(s,E.D)?Math.min(s.life-1,s.library.length):0;
+    const k=max?await askNumber("Pay how much life?",max,Math.max(least,max-7),least):0;return k==null||k===false?null:{...m,k};
+  }
+  if(m.kind==="necro"){
+    const max=Math.min(s.life-1,s.library.length),left=s.stack.at(-1)?.kind==="oracle"?E.size(s)-E.devotion(s):1;
+    const k=await askNumber("Pay how much life?",max,Math.max(1,Math.min(max,left)));return k?{...m,k}:null;
+  }
   if(m.kind==="turn"){
     const k=m.keep.length,keep=k===s.hand.length?m.keep:await askSome(`Extra turn: keep ${k} cards`,s.hand.slice().sort(),k);
     if(!keep) return null;m=E.keepMove(s,keep);
@@ -169,6 +176,7 @@ function say(m,before,after){
   if(m.kind==="dig") return m.take?"Tainted Pact: keep "+short(before.dig):m.all?"Tainted Pact exiles your whole library":after.dig?"Tainted Pact exiles "+(before.library.length-after.library.length>1?before.library.length-after.library.length+" cards, down to ":"")+short(after.dig):"Tainted Pact exiles your whole library";
   if(m.kind==="foe") return `Opponent casts ${n} on ${short(m.aim)}`;
   if(m.kind==="pickup") return `Go to the end step and pay ${before.life-after.life} life for ${after.hand.length-before.hand.length} cards`;
+  if(m.kind==="necro") return `Necropotence: pay ${before.life-after.life} life`;
   if(m.kind==="turn") return "Take the extra turn, keeping "+m.keep.map(short).join(", ");
   if(m.kind==="upkeep") return "Finish upkeep and draw step";
   if(m.kind==="pass") return "Pass the turn: every opponent draws from an empty library";
@@ -274,7 +282,7 @@ function pipEl(x){const c=/^C+$/.test(x)?["C"]:x.split("");
 const deckName=b=>b.own?mine.commanders.map(n=>n.split(/,| \/\//)[0]).join(" + "):b.deck==="polybrand"?"Polybrand":"Traditional Rog/Si";
 function render(){
   const view=walk?walk.states[walk.i]:s,ms=walk||over?[]:P.moves(s);
-  const boardKinds=["pour","shaman","break","sisay","key","wall","relic","zone","tap","mantle","tower","drum","led","rain","treasure","star","wish","draw","station","equip","untap","grisel","horn","fetch"];
+  const boardKinds=["pour","shaman","break","sisay","key","wall","relic","zone","tap","mantle","tower","drum","led","rain","treasure","star","wish","draw","station","equip","untap","grisel","horn","fetch","necro"];
   $("scene").replaceChildren(el("span",{className:"deck",textContent:deckName(board)}),...(view.extra?[el("b",{textContent:view.upkeep?"Extra turn, upkeep. ":view.main?"Extra turn, main phase. ":"Extra turn, end step. "}),"You lose at the end of this turn."]:
     board.kind==="before"&&!view.picked?[el("b",{textContent:"Your main phase, turn "+board.turn+". "}),"You have Necropotence. Set up, then pick up your pile."]:
     board.kind!=="gris"?[el("b",{textContent:"Your end step, turn "+board.turn+". "}),"Necropotence just filled your hand. Can you win before the turn ends?"]:
@@ -297,7 +305,8 @@ function render(){
   fit();
   $("zones").replaceChildren(
     el("button",{textContent:`Graveyard (${view.grave.length})`,onclick:()=>look("Graveyard",view.grave)})," ",
-    el("button",{textContent:`Library (${E.size(view)})`,onclick:()=>look("Your library, in alphabetical order",view.library)}));
+    el("button",{textContent:`Library (${E.size(view)})`,onclick:()=>look(view.down?.length?"Your library and the face-down cards, in alphabetical order":"Your library, in alphabetical order",[...view.library,...(view.down||[])])}),
+    ...(view.down?.length?[` Face down (${view.down.length})`]:[]));
   $("opps").replaceChildren(...view.ops.map((k,i)=>el(view.opp?"button":"div",view.opp?{title:view.opp[i].name,onclick:()=>look(`${view.opp[i].name}: graveyard`,view.opp[i].grave)}:{},el("b",{textContent:k}),"Opp. "+(i+1),el("span",{textContent:" library"}))));
   $("foe").hidden=!view.foe?.length;$("foe").replaceChildren(...(view.foe?.length?[el("h3",{textContent:"Opponent"}),el("div",{},...view.foe.map(n=>cardEl(n,{strip:true})))]:[]));
   $("goldfish").hidden=!!board.foe;

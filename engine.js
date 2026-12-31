@@ -153,7 +153,13 @@ const remove = (a,n) => {
 };
 function initial(p, lucky=false) {
   // A position met during real play (the app's before-Necropotence boards): the library order is unknown again.
-  if(p.state) {const s=clone(p.state);return Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null,triggers:false,maybe:[],next:null,pool:null});}
+  if(p.state) {
+    const s=clone(p.state);
+    Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null,triggers:false,maybe:[],next:null,pool:null});
+    // Cards face down in exile: nobody has seen them, so what is left in the library isn't known either.
+    if(s.down.some(n=>n!==blank)) {s.pool=s.library.concat(s.down);s.down=s.down.map(()=>blank);s.unknown=s.library.length;s.library=[];}
+    return s;
+  }
   const board = (p.permanents || []).map(x=>x.name);
   const tapped = (p.permanents || []).filter(x=>x.tapped).map(x=>x.name);
   if (p.rograkh) board.push(R);
@@ -170,7 +176,7 @@ function initial(p, lucky=false) {
     board,tapped,sick:[], hand:zone(p.hand), grave:zone(p.graveyard), library:zone(p.library),
     unknown:0, hidden:[], top:[], playable:[], stack:[], mana:mana.sort(),
     ops:(p.opponents?.libraries || [91,91,91]).slice(), hands:(p.opponents?.hands || [7,7,7]).slice(),
-    drew:[0,0,0], lent:[], loan:[], maybe:[], next:null, pool:null,
+    drew:[0,0,0], lent:[], loan:[], maybe:[], next:null, pool:null, down:[],
     storm:p.storm || 0, rog:p.casts?.[0] ?? (p.rograkh_casts || 0), sil:p.casts?.[1] ?? (p.silas_casts || 0), luck:!!p.caverns_luck,
     mantle:p.mantle_on_rograkh ? R : null, chrome:p.chrome_colors || "",fellwar:p.fellwar_colors || "",
     flash:false, rain:false, will:false, win:null, lost:false, random:[], gaps:[], serial:0,
@@ -199,7 +205,8 @@ function tidy(was,s,m) {
     if(!calm) {s.maybe.push(s.next);s.next=null;}
   }
 }
-// s.pool = exactly the cards that are now unseen: in the library, or a blank in our hand or graveyard. So once the whole
+// s.pool = exactly the cards that are now unseen: in the library, or a blank in our hand or graveyard
+// or face down under Necropotence. So once the whole
 // library is milled and no blank is left in hand, every blank in the graveyard gets its name back. Any doubt drops it.
 function track(was,s,m) {
   const count=(a)=>a.reduce((k,n)=>k+(n===blank),0);
@@ -211,7 +218,7 @@ function track(was,s,m) {
     const n=m.kind==="resolve" && was.unknown===s.unknown+1 && (was.next && !s.next && m.take?.[0]===was.next ? was.next : m.find);
     if(n && pool.includes(n)) {pool=pool.slice();remove(pool,n);}
   }
-  const hand=count(s.hand),grave=count(s.grave);
+  const hand=count(s.hand)+count(s.down),grave=count(s.grave);
   s.pool=null;
   if(s.pact || exile(s) || s.library.length || pool.length!==s.unknown+hand+grave) return;
   if(s.unknown || hand) {s.pool=pool;return;}
@@ -267,7 +274,8 @@ function* abilities(s,quick=false,want=null) {
   if(s.board.filter(n=>n===T).length>s.tapped.filter(n=>n===T).length) yield {kind:"treasure",n:T,c:any};
   if(has(s,H)) for(const discard of unique(s.hand)) yield {kind:"horn",n:H,discard};
   if(has(s,N) && s.life>1 && size(s)) {
-    for(const take of outcomes(s,1,quick,want?.take)) yield {kind:"necro",n:N,take};
+    if(s.lucky && !s.top.length) yield {kind:"necro",n:N,take:[]};          // face down: usually we don't care which
+    for(const take of outcomes(s,1,quick,want?.take)) if(take.length || !s.lucky) yield {kind:"necro",n:N,take};
   }
   if(slow(s) && has(s,M)) for(const target of s.board.filter(isCreature)) {
     if(target!==s.mantle) for(const pay of payments(s.mana,"1")) yield {kind:"equip",n:M,target,pay};
@@ -968,6 +976,7 @@ function clone(s) {
   const t={...s};
   for(const k of ["board","tapped","sick","hand","grave","library","hidden","top","playable","stack","mana","ops","random","gaps","kept","drew","lent","loan","maybe"])
     t[k]=s[k].slice();
+  t.down=(s.down || []).slice();
   return t;
 }
 function add(s,c,count=1) {
@@ -1033,21 +1042,24 @@ function beginEnd(s) {
   for(const x of s.lent) if(x.from==="betrayal") giveBack(s,x.n,x.who);
   s.lent=s.lent.filter(x=>x.from==="grasp");
   s.main=false; s.landDrop=false; s.mana=[]; s.stack=[];
+  s.hand.push(...s.down); s.down=[];
   if(s.extra) push(s,{kind:"end",n:s.extra,pending:true}); else s.picked=true;
   if(has(s,B)) push(s,{kind:"end",n:B,pending:true});
 }
 // The same step for the solver, on the extra turn only (its other positions start after the pickup).
 // Cards we haven't seen are blanks, as with any draw. "quick" tries: just the known top card, some more, everything we can pay.
 function* pickups(s,quick,want) {
-  if(!s.extra || !s.main || s.pact || s.stack.length || s.life<2 || !has(s,N) && !has(s,D)) return;
-  const n=has(s,N)?N:D, max=Math.min(s.life-1,size(s)), known=s.next?1:s.top.length;
-  if(!max) return;
-  const sizes=want?[want.k]:quick?unique([Math.min(max,Math.max(1,known)),Math.min(max,known+4),max]):Array.from({length:max},(_,i)=>i+1);
-  for(const k of sizes) if(Number.isInteger(k) && k>0 && k<=max) for(const take of s.next?[[s.next]]:outcomes(s,k,quick,want?.take)) yield {kind:"pickup",n,k,take};
+  if(!s.extra || !s.main || s.pact || s.stack.length || !s.down.length && (s.life<2 || !has(s,N) && !has(s,D))) return;
+  const n=has(s,D) && !has(s,N)?D:N, max=has(s,N) || has(s,D)?Math.min(s.life-1,size(s)):0, known=s.next?1:s.top.length;
+  if(!max && !s.down.length) return;
+  const least=s.down.length?0:1;
+  const sizes=want?[want.k]:!max?[0]:quick?unique([...least?[]:[0],Math.min(max,Math.max(1,known)),Math.min(max,known+4),max]):Array.from({length:max+1-least},(_,i)=>i+least);
+  for(const k of sizes) if(Number.isInteger(k) && k>=least && k<=max) for(const take of !k?[[]]:s.next?[[s.next]]:outcomes(s,k,quick,want?.take)) yield {kind:"pickup",n,k,take};
 }
 function pickUp(s,m) {
   beginEnd(s);
   s.life-=m.k;
+  if(!m.k) return;
   if(s.next) {
     takeCards(s,m.take,1,"draw",m.n);
     if(m.k>1) takeCards(s,[],m.k-1,"draw",m.n);
@@ -1450,7 +1462,7 @@ function applyMove(state,m) {
     case "decline": case "resolve": resolve(s,m); break;
     case "pass": s.win="deck-out, pass the turn"; break;
     case "guide": remove(s.hand,m.n); add(s,m.n==="Elvish Spirit Guide"?"G":"R"); break;
-    case "necro": s.life--; takeCards(s,m.take,1,"exile",N); break;
+    case "necro": s.life--; takeCards(s,m.take,1,"exile",N); s.down.push(m.take[0] || blank); break;
     case "led":
       leave(s,L);
       for(const n of s.hand.slice()) discard(s,n);
@@ -1706,6 +1718,7 @@ function describe(line,position=null,lucky=false) {
       if(!s && !m.copies && q?.n===n) stack.pop();
     } else if(m.kind==="led") action="Crack LED for "+m.c.repeat(3)+", discarding the hand";
     else if(m.kind==="pass") action="All three libraries are empty. Pass the turn";
+    else if(m.kind==="necro") action="Pay 1 life to Necropotence: exile the top card face down";
     else if(m.kind==="guide") action="Exile "+n+" for "+(n==="Elvish Spirit Guide"?"G":"R");
     else if(m.kind==="pour") action="Activate "+n+": "+m.both.map(target).join(" and ")+" draw";
     else if(m.kind==="sisay") action="Activate Sisay";

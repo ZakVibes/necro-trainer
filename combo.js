@@ -1,7 +1,7 @@
 (function(root){const module={exports:{}},require=()=>root.NecroEngine;
 "use strict";
 const e=require("./engine");
-const {L,F,B,W,V,X,D,G,R,S,O}=e;
+const {L,F,B,W,V,X,D,G,R,S,O,N}=e;
 const wheel=["Wheel of Fortune","Windfall"];
 const total=a=>a.reduce((x,y)=>x+y,0);
 const has=(s,n)=>s.hand.includes(n) || s.playable.includes(n) || e.has(s,B) && s.grave.includes(n);
@@ -22,12 +22,18 @@ function finish(root,deadline) {
   if(!own) return wheels;
   return wheels && wheels.line.at(-1).kind!=="pass" && wheels.line.length<=own.line.length ? wheels : own;
 }
+// The most cards that may be left when we cast Oracle: its trigger allows as many as our devotion to blue, and with
+// Necropotence out we can pay life to exile the rest while the trigger waits.
+const slack=s=>e.devotion(s)+(e.has(s,O)?0:2)+(e.has(s,N)?Math.max(0,s.life-1):0);
 // Mill our whole library with Brain Freeze and cast Thassa's Oracle. Oracle is a creature, so outside a main phase it
 // needs Borne Upon a Wind first (Valley Floodcaller doesn't help it). Borne draws, so it comes before the last mill.
 function oracle(root,deadline) {
   const s=root.s;
-  if(!e.has(s,B) || e.has(s,D) || s.will || s.pact || e.has(s,X) || s.foe?.length || !has(s,F) || !e.size(s) ||
-     !(has(s,O) || e.mayFind(s,O) || s.pool?.includes(O)) || s.stack.some(q=>!e.waits(q)) || !ready(s)) return null;
+  if(e.has(s,D) || s.will || s.pact || e.has(s,X) || s.foe?.length || s.stack.some(q=>!e.waits(q)) || !(ready(s) || has(s,W))) return null;
+  if(e.has(s,B)) {
+    if(!has(s,F) || !(has(s,O) || e.mayFind(s,O) || s.pool?.includes(O))) return null;
+  // Without Breach there is one Brain Freeze at most: it and the life we have must be enough.
+  } else if(!has(s,O) || !(s.main || s.flash || has(s,W)) || e.size(s)>slack(s)+(has(s,F)?3*(s.storm+2):0)) return null;
   const tops=["Vampiric Tutor","Mystical Tutor","Imperial Seal"],toHand=["Demonic Tutor","Demonic Counsel","Diabolic Intent"];
   const probe="Gitaxian Probe",keep=new Set([F,L,O,W,probe,...tops,...toHand]);
   let at;
@@ -57,26 +63,28 @@ function oracle(root,deadline) {
       if(!has(at.s,n)) return false;
       const tap=all.find(m=>["tap","treasure","drum","mantle","guide"].includes(m.kind) && (m.life || 0)<at.s.life-1);
       if(tap) {if(!go(tap)) return false;continue;}
-      const led=all.find(m=>m.kind==="led" && m.c===(tops.includes(n) && n!=="Mystical Tutor" || toHand.includes(n)?"B":"U"));
+      const led=e.has(at.s,B) && all.find(m=>m.kind==="led" && m.c===(tops.includes(n) && n!=="Mystical Tutor" || toHand.includes(n)?"B":"U"));
       if(led) {if(!go(led)) return false;continue;}
       const rock=n!==L && all.find(m=>m.kind==="cast" && m.n===L);
       if(!rock || !go(fuel(rock)) || !settle()) return false;
     }
     return false;
   }
+  let spare=false;                       // stop milling once life can deal with the rest
+  const goal=()=>spare && has(at.s,O)?slack(at.s):0;
   function mill() {
-    for(let i=0;i<8 && e.size(at.s);i++) {
+    for(let i=0;i<8 && e.size(at.s)>goal();i++) {
       if(!cast(F,0)) return false;
       while(top()?.kind==="storm" || top()?.kind==="allocate") {
-        const q=top(),need=Math.ceil(e.size(at.s)/3),self=Math.min(q.count,need);
+        const q=top(),need=Math.ceil((e.size(at.s)-goal())/3),self=Math.max(0,Math.min(q.count,need));
         // The last packet named resolves first; what we don't need goes at an opponent.
         const want=q.count>self?{target:1,copies:q.count-self}:{target:0,copies:self};
         const m=[...e.moves(at.s,false,{kind:"resolve",n:F,...want})].find(x=>x.target===want.target && x.copies===want.copies);
         if(!m || !go(m)) return false;
       }
-      while(e.size(at.s) && busy()) if(!go([...e.moves(at.s,true)].find(m=>m.kind==="resolve"))) return false;
+      while(e.size(at.s)>goal() && busy()) if(!go([...e.moves(at.s,true)].find(m=>m.kind==="resolve"))) return false;
     }
-    return !e.size(at.s);
+    return e.size(at.s)<=goal();
   }
   // Borne may have drawn Oracle unseen: once LED discards the hand, a full mill shows it either way.
   function show() {
@@ -100,13 +108,17 @@ function oracle(root,deadline) {
     }
   }
   let best=null;
-  for(const plan of plans) {
+  for(const plan of plans) for(spare of [true,false]) {
     if(performance.now()>deadline) break;
     at=root;
     if(!plan() || !mill() || !show()) continue;
     if(!at.s.flash) {let i=0;while(top() && i++<99) if(!go([...e.moves(at.s,true)].find(m=>m.kind==="resolve"))) break;if(top()) continue;}
     if(!cast(O)) continue;
-    for(let i=0;i<4 && !at.s.win;i++) if(!go([...e.moves(at.s,true)].find(m=>m.kind==="resolve"))) break;
+    for(let i=0;i<99 && !at.s.win;i++) {
+      const pay=top()?.kind==="oracle" && e.size(at.s)>e.devotion(at.s);
+      const m=[...e.moves(at.s,true)].find(x=>x.kind===(pay?"necro":"resolve"));
+      if(!m || !go(m)) break;
+    }
     if(!at.s.win?.includes(O)) continue;
     const line=lineOf(at);
     if(!best || line.length<best.line.length) best={line};
@@ -472,7 +484,7 @@ function opening(p,deadline) {
   }
   return null;
 }
-module.exports={finish,has,ready,node,lineOf,setup,opening};
+module.exports={finish,oracle,slack,has,ready,node,lineOf,setup,opening};
 
 
 root.NecroCombo=module.exports;})(globalThis);

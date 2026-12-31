@@ -65,7 +65,7 @@ function moves(s){
   if(s.adn) return [{kind:"adn",n:"Ad Nauseam",more:true},{kind:"adn",n:"Ad Nauseam",more:false}];
   const q=s.stack.at(-1);
   let out=[];
-  if((s.extra?s.main:s.picked===false)&&!q&&s.life>1&&(e.has(s,N)||e.has(s,D))) out.push({kind:"pickup",n:e.has(s,N)?N:D});
+  if((s.extra?s.main:s.picked===false)&&!q&&(s.life>1&&(e.has(s,N)||e.has(s,D))||s.down.length)) out.push({kind:"pickup",n:e.has(s,D)&&!e.has(s,N)?D:N});
   if(s.foe?.length&&e.reply(s)) out=[];            // the opponent answers before this spell can resolve
   else if(q){
     if(q.spell&&q.n===GRASP&&s.opp) {
@@ -97,7 +97,7 @@ function moves(s){
     if(q.kind==="allocate") return out;
   }
   // "quick" only shortens the list of escape fuel and cards kept for an extra turn; the page lets the player pick those.
-  for(const m of e.moves(s,true)) if(!["resolve","decline","necro","pickup"].includes(m.kind)) out.push(m);
+  for(const m of e.moves(s,true)) if(!["resolve","decline","pickup"].includes(m.kind)) out.push(m.kind==="necro"?{kind:"necro",n:N}:m);
   return out;
 }
 const enchantment=n=>e.permanent(n)&&!e.isArtifact(n)&&!e.isCreature(n);
@@ -106,6 +106,10 @@ function apply(s,m){
   const seed={seed:s.seed};
   const rnd=()=>random(seed);
   let x=m;
+  if(m.kind==="necro"){                  // k life: the top k cards, face down
+    let t=s;for(let i=0;i<(m.k||1);i++) t=settle(e.applyMove(t,{kind:"necro",n:N,take:t.top.slice(0,1)}));
+    t.seed=s.seed;return t;
+  }
   if(m.name){
     const i=s.top.indexOf(m.name);
     x=m.n===C&&i<6?{kind:"resolve",n:m.n,all:true}:{kind:"resolve",n:m.n,find:m.name,skip:s.top.slice(0,i)};
@@ -193,7 +197,10 @@ function putBack(s,m){
   for(const n of (m.names||t.hand.slice(0,2)).slice().reverse()){cut(t.hand,n);t.library.push(n);t.top.unshift(n);}
   return t;
 }
-const pickup=(s,k)=>{const t=e.toEnd(s,s.top.slice(0,Math.max(1,Math.min(k||Math.max(1,s.life-8),s.life-1))));t.seed=s.seed;return t;};
+const pickup=(s,k)=>{
+  const least=s.down.length?0:1,most=e.has(s,N)||e.has(s,D)?s.life-1:0;
+  const t=e.toEnd(s,s.top.slice(0,Math.max(least,Math.min(k??Math.max(1,s.life-8),most))));t.seed=s.seed;return t;
+};
 const step=(s,m)=>sync(s,m.hand?byHand(s,m):m.kind==="vault"?vault(s,m):m.kind==="brain"?putBack(s,m):m.kind==="pickup"?pickup(s,m.k):m.kind==="adn"?reveal(s,m.more):m.kind==="dig"?dig(s,m):m.dig?pact(s):apply(s,m),m);
 
 // Payments: hide the ones that are strictly worse (they leave less flexible mana).
