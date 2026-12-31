@@ -1029,12 +1029,18 @@ function leave(s,n,where="grave") {
 // Main phase -> end step with Necropotence (or Necrodominance): pay k life and pick up these k cards.
 // All our "beginning of the end step" triggers go on the stack in the order we like: the cards come first,
 // then Breach's sacrifice, and on an extra turn the loss waits at the bottom.
+// In real play (s.triggers) the cards are a trigger too, so LED can be cracked in response and its mana kept for them.
 function toEnd(state,cards) {
-  const s=clone(state);
+  const s=clone(state),n=has(s,D) && !has(s,N)?D:N,pile=s.triggers?s.down.concat(cards):[];
+  if(s.triggers) s.down=[];
   beginEnd(s);
   s.life-=cards.length;
-  for(const n of cards) {remove(s.library,n);s.hand.push(n);}
+  for(const c of cards) {remove(s.library,c);if(!s.triggers) s.hand.push(c);}
   s.top=s.top.slice(cards.length);
+  if(pile.length) {
+    push(s,{kind:"end",n,cards:pile});
+    if(!s.extra) s.picked=false;
+  }
   return s;
 }
 function beginEnd(s) {
@@ -1216,7 +1222,8 @@ function resolve(s,m) {
     return;
   }
   if(q.kind==="end") {
-    if(n!==B) s.lost=true;
+    if(q.cards) {s.hand.push(...q.cards);if(!s.extra) s.picked=true;}
+    else if(n!==B) s.lost=true;
     else if(q.pending) leave(s,B);
     return;
   }

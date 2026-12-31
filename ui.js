@@ -74,7 +74,8 @@ const askNumber=(title,max,start,least=1)=>ask(title,(d,end)=>{
 // ---------- turning a click into one exact move
 const usable=v=>(v.lent||[]).filter(x=>E.costs[x.n]||x.from==="grasp").map(x=>x.n);        // Betrayal only casts, so no lands
 const stationTrigger=q=>q?.kind==="untap"&&q.n==="Grinding Station";
-const onStack=q=>q.kind==="end"?short(q.n)+(q.n===E.B?": sacrifice it":": you lose the game"):q.kind==="storm"||q.kind==="allocate"?short(q.n)+`: ${q.count} storm cop${q.count>1?"ies":"y"}`:short(q.n)+(q.copies>1?`, ${q.copies} copies`:q.copies||q.copy?", copy":q.kind&&q.kind!=="cast"?stationTrigger(q)?" (trigger)":" (ability)":"")+(q.aim?" → "+short(q.aim):q.target!==undefined&&q.n!==E.J&&q.n!=="Gitaxian Probe"?" → "+who(q.target):"");
+const waiting=v=>[...(v.down||[]),...v.stack.flatMap(q=>q.cards||[])];        // face down in exile
+const onStack=q=>q.cards?short(q.n)+`: ${q.cards.length} card${q.cards.length>1?"s":""} to your hand`:q.kind==="end"?short(q.n)+(q.n===E.B?": sacrifice it":": you lose the game"):q.kind==="storm"||q.kind==="allocate"?short(q.n)+`: ${q.count} storm cop${q.count>1?"ies":"y"}`:short(q.n)+(q.copies>1?`, ${q.copies} copies`:q.copies||q.copy?", copy":q.kind&&q.kind!=="cast"?stationTrigger(q)?" (trigger)":" (ability)":"")+(q.aim?" → "+short(q.aim):q.target!==undefined&&q.n!==E.J&&q.n!=="Gitaxian Probe"?" → "+who(q.target):"");
 const pointed=id=>{const q=s.stack.find(x=>x.id===id);return q?(q.foe&&!q.mine?"Opponent's ":"")+onStack(q):"";};
 const who=t=>t===0?"yourself":typeof t==="number"?"opponent "+t:short(String(t));
 const manaWord=c=>c.endsWith("*")?manaWord(c.slice(0,-1))+", creatures only":c==="CC"||c==="CCC"||c==="BB"?c:c.length>1?"any of "+c.split("").join("/"):c;
@@ -175,7 +176,7 @@ function say(m,before,after){
   if(m.kind==="brain") return "Put "+after.top.slice(0,2).map(short).join(", ")+" back on top";
   if(m.kind==="dig") return m.take?"Tainted Pact: keep "+short(before.dig):m.all?"Tainted Pact exiles your whole library":after.dig?"Tainted Pact exiles "+(before.library.length-after.library.length>1?before.library.length-after.library.length+" cards, down to ":"")+short(after.dig):"Tainted Pact exiles your whole library";
   if(m.kind==="foe") return `Opponent casts ${n} on ${short(m.aim)}`;
-  if(m.kind==="pickup") return `Go to the end step and pay ${before.life-after.life} life for ${after.hand.length-before.hand.length} cards`;
+  if(m.kind==="pickup") return `Go to the end step and pay ${before.life-after.life} life for ${after.hand.length-before.hand.length+waiting(after).length} cards`;
   if(m.kind==="necro") return `Necropotence: pay ${before.life-after.life} life`;
   if(m.kind==="turn") return "Take the extra turn, keeping "+m.keep.map(short).join(", ");
   if(m.kind==="upkeep") return "Finish upkeep and draw step";
@@ -284,6 +285,7 @@ function render(){
   const view=walk?walk.states[walk.i]:s,ms=walk||over?[]:P.moves(s);
   const boardKinds=["pour","shaman","break","sisay","key","wall","relic","zone","tap","mantle","tower","drum","led","rain","treasure","star","wish","draw","station","equip","untap","grisel","horn","fetch","necro"];
   $("scene").replaceChildren(el("span",{className:"deck",textContent:deckName(board)}),...(view.extra?[el("b",{textContent:view.upkeep?"Extra turn, upkeep. ":view.main?"Extra turn, main phase. ":"Extra turn, end step. "}),"You lose at the end of this turn."]:
+    board.kind==="before"&&!view.picked&&!view.main?[el("b",{textContent:"Your end step, turn "+board.turn+". "})]:
     board.kind==="before"&&!view.picked?[el("b",{textContent:"Your main phase, turn "+board.turn+". "}),"You have Necropotence. Set up, then pick up your pile."]:
     board.kind!=="gris"?[el("b",{textContent:"Your end step, turn "+board.turn+". "}),"Necropotence just filled your hand. Can you win before the turn ends?"]:
     [el("b",{textContent:"Your main phase, turn "+board.turn+". "}),"Griselbrand filled your hand. Can you win from here?"]));
@@ -305,8 +307,8 @@ function render(){
   fit();
   $("zones").replaceChildren(
     el("button",{textContent:`Graveyard (${view.grave.length})`,onclick:()=>look("Graveyard",view.grave)})," ",
-    el("button",{textContent:`Library (${E.size(view)})`,onclick:()=>look(view.down?.length?"Your library and the face-down cards, in alphabetical order":"Your library, in alphabetical order",[...view.library,...(view.down||[])])}),
-    ...(view.down?.length?[` Face down (${view.down.length})`]:[]));
+    el("button",{textContent:`Library (${E.size(view)})`,onclick:()=>look(waiting(view).length?"Your library and the face-down cards, in alphabetical order":"Your library, in alphabetical order",[...view.library,...waiting(view)])}),
+    ...(waiting(view).length?[` Face down (${waiting(view).length})`]:[]));
   $("opps").replaceChildren(...view.ops.map((k,i)=>el(view.opp?"button":"div",view.opp?{title:view.opp[i].name,onclick:()=>look(`${view.opp[i].name}: graveyard`,view.opp[i].grave)}:{},el("b",{textContent:k}),"Opp. "+(i+1),el("span",{textContent:" library"}))));
   $("foe").hidden=!view.foe?.length;$("foe").replaceChildren(...(view.foe?.length?[el("h3",{textContent:"Opponent"}),el("div",{},...view.foe.map(n=>cardEl(n,{strip:true})))]:[]));
   $("goldfish").hidden=!!board.foe;

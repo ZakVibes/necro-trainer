@@ -65,7 +65,7 @@ function moves(s){
   if(s.adn) return [{kind:"adn",n:"Ad Nauseam",more:true},{kind:"adn",n:"Ad Nauseam",more:false}];
   const q=s.stack.at(-1);
   let out=[];
-  if((s.extra?s.main:s.picked===false)&&!q&&(s.life>1&&(e.has(s,N)||e.has(s,D))||s.down.length)) out.push({kind:"pickup",n:e.has(s,D)&&!e.has(s,N)?D:N});
+  if(s.main&&(s.extra||s.picked===false)&&!q&&(s.life>1&&(e.has(s,N)||e.has(s,D))||s.down.length)) out.push({kind:"pickup",n:e.has(s,D)&&!e.has(s,N)?D:N});
   if(s.foe?.length&&e.reply(s)) out=[];            // the opponent answers before this spell can resolve
   else if(q){
     if(q.spell&&q.n===GRASP&&s.opp) {
