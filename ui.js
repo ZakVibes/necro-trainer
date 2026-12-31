@@ -73,7 +73,8 @@ const askNumber=(title,max,start)=>ask(title,(d,end)=>{
 
 // ---------- turning a click into one exact move
 const usable=v=>(v.lent||[]).filter(x=>E.costs[x.n]||x.from==="grasp").map(x=>x.n);        // Betrayal only casts, so no lands
-const onStack=q=>q.kind==="storm"||q.kind==="allocate"?short(q.n)+`: ${q.count} storm cop${q.count>1?"ies":"y"}`:short(q.n)+(q.copies>1?`, ${q.copies} copies`:q.copies||q.copy?", copy":q.kind&&q.kind!=="cast"?" (ability)":"")+(q.aim?" → "+short(q.aim):q.target!==undefined&&q.n!==E.J&&q.n!=="Gitaxian Probe"?" → "+who(q.target):"");
+const stationTrigger=q=>q?.kind==="untap"&&q.n==="Grinding Station";
+const onStack=q=>q.kind==="storm"||q.kind==="allocate"?short(q.n)+`: ${q.count} storm cop${q.count>1?"ies":"y"}`:short(q.n)+(q.copies>1?`, ${q.copies} copies`:q.copies||q.copy?", copy":q.kind&&q.kind!=="cast"?stationTrigger(q)?" (trigger)":" (ability)":"")+(q.aim?" → "+short(q.aim):q.target!==undefined&&q.n!==E.J&&q.n!=="Gitaxian Probe"?" → "+who(q.target):"");
 const pointed=id=>{const q=s.stack.find(x=>x.id===id);return q?(q.foe&&!q.mine?"Opponent's ":"")+onStack(q):"";};
 const who=t=>t===0?"yourself":typeof t==="number"?"opponent "+t:short(String(t));
 const manaWord=c=>c.endsWith("*")?manaWord(c.slice(0,-1))+", creatures only":c==="CC"||c==="CCC"||c==="BB"?c:c.length>1?"any of "+c.split("").join("/"):c;
@@ -161,7 +162,7 @@ function say(m,before,after){
     if(m.gamble){const lost=[...before.hand,...(m.find?[m.find]:[])];for(const x of after.hand){const i=lost.indexOf(x);if(i>=0)lost.splice(i,1);}return `Gamble finds ${short(m.find||"nothing")} and discards ${lost.map(short).join(", ")||"nothing"}`;}
     if(m.all||m.name&&!after.library.length) return n+" exiles your whole library";
     if(m.copies) return `${m.copies} copies of ${n} at ${m.aim?short(m.aim):who(m.target)}`;
-    return (m.kind==="adn"?(m.more?"Ad Nauseam":"Stop revealing"):"Resolve "+n+(q?.kind==="oracle"?"'s trigger":""))+(m.use?", using "+short(m.use):"")+(got.length&&got.length<8?", getting "+got.map(short).join(", "):got.length?`, drawing ${got.length} cards`:m.find?", finding "+short(m.find):"")+yard;
+    return (m.kind==="adn"?(m.more?"Ad Nauseam":"Stop revealing"):"Resolve "+n+(q?.kind==="oracle"||stationTrigger(q)?"'s trigger":""))+(m.use?", using "+short(m.use):"")+(got.length&&got.length<8?", getting "+got.map(short).join(", "):got.length?`, drawing ${got.length} cards`:m.find?", finding "+short(m.find):"")+yard;
   }
   if(m.kind==="vault") return m.more?"Lim-D\u00fbl's Vault: pay 1 life for the next five":"Lim-D\u00fbl's Vault: "+after.top.slice(0,before.vault.length).map(short).join(", ")+" on top";
   if(m.kind==="brain") return "Put "+after.top.slice(0,2).map(short).join(", ")+" back on top";
@@ -203,7 +204,7 @@ let busy=false;
 let warned=new Set();
 async function early(list){
   const q=s.stack.at(-1),m=list[0];
-  if(!q||q.foe||q.kind==="discard"||q.kind==="free"||warned.has(q.id)||!list.every(x=>x.kind==="cast"&&x.on===undefined&&!x.ons)) return true;
+  if(!q||q.foe||stationTrigger(q)||q.kind==="discard"||q.kind==="free"||warned.has(q.id)||!list.every(x=>x.kind==="cast"&&x.on===undefined&&!x.ons)) return true;
   if(q.kind==="oracle"&&[E.C,E.P].includes(m.n)) return true;
   const what=short(q.n)+(q.kind==="storm"||q.kind==="allocate"?"'s storm trigger":q.kind&&q.kind!=="cast"&&!q.spell?q.kind==="oracle"||q.kind==="bauble"?"'s trigger":"'s ability":"");
   const go=await askList(what+" hasn't resolved yet",[{label:"Cast "+short(m.n)+" first",go:true}]);
@@ -232,8 +233,9 @@ const ends=new WeakMap();
 function ending(){
   if(!ends.has(s)){
     let t=null;
-    try{const r=NecroCombo.finish({s,depth:0},performance.now()+300);
-      if(r){t=s;for(const m of r.line){t=P.step(t,m);if(t.win||t.lost)break;}if(!t.win)t=null;}}
+    const from={...s,triggers:false,stack:s.stack.filter(q=>!stationTrigger(q))};      // its triggers are optional
+    try{const r=NecroCombo.finish({s:from,depth:0},performance.now()+300);
+      if(r){t=from;for(const m of r.line){t=P.step(t,m);if(t.win||t.lost)break;}if(!t.win)t=null;}}
     catch(err){console.error(err);t=null;}
     ends.set(s,t);
   }

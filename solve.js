@@ -153,7 +153,7 @@ const remove = (a,n) => {
 };
 function initial(p, lucky=false) {
   // A position met during real play (the app's before-Necropotence boards): the library order is unknown again.
-  if(p.state) {const s=clone(p.state);return Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null});}
+  if(p.state) {const s=clone(p.state);return Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null,triggers:false});}
   const board = (p.permanents || []).map(x=>x.name);
   const tapped = (p.permanents || []).filter(x=>x.tapped).map(x=>x.name);
   if (p.rograkh) board.push(R);
@@ -980,7 +980,12 @@ function toEnd(state,cards) {
 function enter(s,n) {
   s.board.push(n);
   if(isCreature(n)) s.sick.push(n);
-  if(isArtifact(n) && s.tapped.includes(G)) remove(s.tapped,G);
+  // Grinding Station: a tapped one untaps at once. In real play (s.triggers) an untapped one gets its trigger on the
+  // stack, so it can be used in response and again afterwards. The solver leaves that extra use out.
+  if(isArtifact(n) && has(s,G)) {
+    if(s.tapped.includes(G)) remove(s.tapped,G);
+    else if(s.triggers) push(s,{kind:"untap",n:G});
+  }
   if(s.loan.length && legendaryToo(n) && s.board.filter(x=>x===n).length>1) leave(s,n);   // legend rule: keep the new one
   if(n===O) push(s,{kind:"oracle",n});
   if(n===tataru) push(s,{kind:"draw",n});

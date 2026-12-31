@@ -54,7 +54,7 @@ function sync(s,t,m){                    // after a step the engine only has new
   t.loot=t.opp.reduce((k,o)=>k+o.grave.length,0);
   return t;
 }
-function start(p,seed,rivals){const s=e.initial(p,true);if(p.kind==="before")s.picked=false;s.seed=seed|0;s.adn=false;s.full=s.ops.map((k,i)=>k+s.hands[i]);if(rivals)seat(s,rivals,s.seed,p.foe);return settle(s);}
+function start(p,seed,rivals){const s=e.initial(p,true);if(p.kind==="before")s.picked=false;s.seed=seed|0;s.adn=false;s.triggers=true;s.full=s.ops.map((k,i)=>k+s.hands[i]);if(rivals)seat(s,rivals,s.seed,p.foe);return settle(s);}
 function draw(s,k){for(const n of s.top.slice(0,k)){cut(s.library,n);s.hand.push(n);}s.top=s.top.slice(k);}
 
 function moves(s){
