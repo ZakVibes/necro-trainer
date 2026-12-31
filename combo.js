@@ -142,8 +142,10 @@ function deckThem(root,deadline) {
   const tutors=["Demonic Tutor","Demonic Counsel","Diabolic Intent","Beseech the Mirror","Gamble"];
   const tops=["Mystical Tutor","Scheming Symmetry","Vampiric Tutor","Imperial Seal"];
   const canTutor=s=>tutors.some(n=>has(s,n)) || e.has(s,"Wishclaw Talisman") ||
-    tops.some(n=>has(s,n)) && (has(s,W) || has(s,"Gitaxian Probe"));
-  const goal=s=>wheel.find(n=>has(s,n)) || (canTutor(s)?wheel.find(n=>e.mayFind(s,n)):null);
+    tops.some(n=>has(s,n));                // drawn with Borne or Probe, or milled by our own Freeze
+  // On our own turn Necropotence exiles what LED discards, so a wheel in hand is not safe there.
+  const safe=(s,n)=>has(s,n) && !(e.has(s,N) && s.main && s.hand.includes(n));
+  const goal=s=>wheel.find(n=>safe(s,n)) || (canTutor(s)?wheel.find(n=>e.mayFind(s,n)):null) || wheel.find(n=>has(s,n));
   // If a wheel is still in the library, fetch it before a partial self-mill
   // hides its location. Keep the spell on the stack while cracking LED if
   // necessary. All changes are on a temporary branch until the tutor works.
@@ -151,13 +153,13 @@ function deckThem(root,deadline) {
     const s=current.s, wanted=goal(s);
     if(!wanted || has(s,wanted) || !e.mayFind(s,wanted) || e.size(s)<8) return false;
     const start=current;
-    for(const tutor of [...tutors,"Wishclaw Talisman",...tops]) {
+    const list=[...tutors,"Wishclaw Talisman"];
+    for(const tutor of e.has(s,N) && s.main?[...tops,...list]:[...list,...tops]) {
       current=start;
       if(tutor==="Wishclaw Talisman") {
         if(!play(is("wish",tutor))) continue;
       } else {
         if(!has(s,tutor) || tutor==="Gamble" && s.hand.length && !s.lucky) continue;
-        if(tops.includes(tutor) && !has(s,W) && !has(s,"Gitaxian Probe")) continue;
         if(!cast(tutor)) {
           if(!e.has(current.s,L) && !cast(L)) continue;
           if(current.s.stack.at(-1)?.kind==="cast" && !resolve()) continue;
@@ -167,8 +169,13 @@ function deckThem(root,deadline) {
       if(!play(m=>m.kind==="resolve" && m.find===wanted)) continue;
       if(has(current.s,wanted)) return true;
       if(tops.includes(tutor)) {
+        if(e.has(s,N) && s.main) {
+          const drawn=current;
+          if(millWheel(wanted)) return true;
+          current=drawn;
+        }
         if(cast("Gitaxian Probe") && resolve() && has(current.s,wanted)) return true;
-        if(!has(current.s,W)) continue;
+        if(!has(current.s,W)) {if(millWheel(wanted)) return true;continue;}
         if(!cast(W)) {
           if(!e.has(current.s,L) && (!cast(L) || !resolve())) continue;
           if(!led("U") || !cast(W)) continue;
@@ -179,6 +186,24 @@ function deckThem(root,deadline) {
     }
     current=start;
     return false;
+  }
+  // The wheel is on top of our library: Freeze ourselves, and Breach casts it from the graveyard.
+  function millWheel(wanted) {
+    if(e.size(current.s)<10) return false;
+    const freeze=m=>m.kind==="cast" && m.n===F && m.target===0;
+    if(!play(freeze)) {
+      if(!e.has(current.s,L) && (!cast(L) || !resolve())) return false;
+      if(!led("U") || !play(freeze)) return false;
+    }
+    while(["storm","allocate"].includes(current.s.stack.at(-1)?.kind)) {
+      const s=current.s,q=s.stack.at(-1),self=Math.min(q.count,Math.floor((e.size(s)-7)/3)-1,8);
+      const want=self>0 && q.count<=self?{target:0,copies:q.count}:{target:1+s.ops.indexOf(Math.max(...s.ops)),copies:q.count-Math.max(0,self)};
+      const m=[...e.moves(s,false,{kind:"resolve",n:F,...want})].find(x=>x.target===want.target && x.copies===want.copies);
+      if(!m) return false;
+      current=node(current,m);
+    }
+    for(let i=0;i<40 && current.s.stack.length && !e.waits(current.s.stack.at(-1));i++) if(!resolve()) return false;
+    return has(current.s,wanted) && e.size(current.s)>=7;
   }
   const resolve=()=>play(m=>m.kind==="resolve");
   const led=c=>play(m=>m.kind==="led" && m.c===c);

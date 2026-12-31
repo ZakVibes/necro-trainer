@@ -2049,8 +2049,10 @@ function deckThem(root,deadline) {
   const tutors=["Demonic Tutor","Demonic Counsel","Diabolic Intent","Beseech the Mirror","Gamble"];
   const tops=["Mystical Tutor","Scheming Symmetry","Vampiric Tutor","Imperial Seal"];
   const canTutor=s=>tutors.some(n=>has(s,n)) || e.has(s,"Wishclaw Talisman") ||
-    tops.some(n=>has(s,n)) && (has(s,W) || has(s,"Gitaxian Probe"));
-  const goal=s=>wheel.find(n=>has(s,n)) || (canTutor(s)?wheel.find(n=>e.mayFind(s,n)):null);
+    tops.some(n=>has(s,n));                // drawn with Borne or Probe, or milled by our own Freeze
+  // On our own turn Necropotence exiles what LED discards, so a wheel in hand is not safe there.
+  const safe=(s,n)=>has(s,n) && !(e.has(s,N) && s.main && s.hand.includes(n));
+  const goal=s=>wheel.find(n=>safe(s,n)) || (canTutor(s)?wheel.find(n=>e.mayFind(s,n)):null) || wheel.find(n=>has(s,n));
   // If a wheel is still in the library, fetch it before a partial self-mill
   // hides its location. Keep the spell on the stack while cracking LED if
   // necessary. All changes are on a temporary branch until the tutor works.
@@ -2058,13 +2060,13 @@ function deckThem(root,deadline) {
     const s=current.s, wanted=goal(s);
     if(!wanted || has(s,wanted) || !e.mayFind(s,wanted) || e.size(s)<8) return false;
     const start=current;
-    for(const tutor of [...tutors,"Wishclaw Talisman",...tops]) {
+    const list=[...tutors,"Wishclaw Talisman"];
+    for(const tutor of e.has(s,N) && s.main?[...tops,...list]:[...list,...tops]) {
       current=start;
       if(tutor==="Wishclaw Talisman") {
         if(!play(is("wish",tutor))) continue;
       } else {
         if(!has(s,tutor) || tutor==="Gamble" && s.hand.length && !s.lucky) continue;
-        if(tops.includes(tutor) && !has(s,W) && !has(s,"Gitaxian Probe")) continue;
         if(!cast(tutor)) {
           if(!e.has(current.s,L) && !cast(L)) continue;
           if(current.s.stack.at(-1)?.kind==="cast" && !resolve()) continue;
@@ -2074,8 +2076,13 @@ function deckThem(root,deadline) {
       if(!play(m=>m.kind==="resolve" && m.find===wanted)) continue;
       if(has(current.s,wanted)) return true;
       if(tops.includes(tutor)) {
+        if(e.has(s,N) && s.main) {
+          const drawn=current;
+          if(millWheel(wanted)) return true;
+          current=drawn;
+        }
         if(cast("Gitaxian Probe") && resolve() && has(current.s,wanted)) return true;
-        if(!has(current.s,W)) continue;
+        if(!has(current.s,W)) {if(millWheel(wanted)) return true;continue;}
         if(!cast(W)) {
           if(!e.has(current.s,L) && (!cast(L) || !resolve())) continue;
           if(!led("U") || !cast(W)) continue;
@@ -2086,6 +2093,24 @@ function deckThem(root,deadline) {
     }
     current=start;
     return false;
+  }
+  // The wheel is on top of our library: Freeze ourselves, and Breach casts it from the graveyard.
+  function millWheel(wanted) {
+    if(e.size(current.s)<10) return false;
+    const freeze=m=>m.kind==="cast" && m.n===F && m.target===0;
+    if(!play(freeze)) {
+      if(!e.has(current.s,L) && (!cast(L) || !resolve())) return false;
+      if(!led("U") || !play(freeze)) return false;
+    }
+    while(["storm","allocate"].includes(current.s.stack.at(-1)?.kind)) {
+      const s=current.s,q=s.stack.at(-1),self=Math.min(q.count,Math.floor((e.size(s)-7)/3)-1,8);
+      const want=self>0 && q.count<=self?{target:0,copies:q.count}:{target:1+s.ops.indexOf(Math.max(...s.ops)),copies:q.count-Math.max(0,self)};
+      const m=[...e.moves(s,false,{kind:"resolve",n:F,...want})].find(x=>x.target===want.target && x.copies===want.copies);
+      if(!m) return false;
+      current=node(current,m);
+    }
+    for(let i=0;i<40 && current.s.stack.length && !e.waits(current.s.stack.at(-1));i++) if(!resolve()) return false;
+    return has(current.s,wanted) && e.size(current.s)>=7;
   }
   const resolve=()=>play(m=>m.kind==="resolve");
   const led=c=>play(m=>m.kind==="led" && m.c===c);
@@ -2398,6 +2423,7 @@ module.exports={finish,oracle,slack,has,ready,node,lineOf,setup,opening};
 mods["./fortune"]=function(module,require){"use strict";
 const e=require("./engine");
 const combo=require("./combo");
+const {gather}=require("./gather");
 const {B,F,L,V,W,O,P,C,R,S}=e;
 const {node,lineOf}=combo;
 const offer="An Offer You Can't Refuse";
@@ -2445,6 +2471,12 @@ function keepChoices(s,ends=false) {
   add(...pieces,"Mox Diamond",land,...get,...mana);
   add(...pieces,...get,"Dark Ritual","Culling the Weak","Lotus Petal",land,...mana);
   add(...pieces,...get,"Gitaxian Probe","Mystical Tutor","Vampiric Tutor",...mana);
+  // No wheel in hand: a top tutor finds one and our own Freeze mills it.
+  const tops=e.topTutors.filter(n=>s.hand.includes(n)),tower="Phyrexian Tower";
+  if(tops.length && wheels.some(n=>e.mayFind(s,n))) {
+    add(B,L,F,tops[0],land,...mana);
+    add(B,L,F,tops[0],s.hand.includes(tower) && s.board.some(n=>[R,S].includes(n))?tower:land,"Lotus Petal",...mana);
+  }
   // The extra turn's end step: a card tutored to the top comes to hand through Necropotence.
   if(ends && (e.has(s,e.N) || e.has(s,e.D))) {
     const top=e.topTutors.filter(n=>s.hand.includes(n));
@@ -2524,6 +2556,10 @@ function search(p,lucky,deadline,key,stats,hunt,ends=false) {
     if(seen.has(k)) return false;
     seen.add(k);return true;
   });
+  if(!lucky && !ends) {
+    const found=gather(p,performance.now()+(deadline-performance.now())*0.5,key,stats,candidates);
+    if(found && found.line.at(-1).kind!=="pass") return found;
+  }
   return hunt(p,lucky,deadline,stats,candidates,true,ends);
 }
 module.exports={search,openings,keepChoices,startExtra};
@@ -2865,12 +2901,12 @@ function finish(at,deadline) {
   }
   return null;
 }
-function gather(p,deadline,key,stats={nodes:0}) {
-  const root=tap({s:e.initial(p,false),depth:0}),raw={s:e.initial(p,false),depth:0};
+function gather(p,deadline,key,stats={nodes:0},starts=null) {
+  const roots=(starts || [{s:e.initial(p,false),depth:0}]).flatMap(x=>[tap(x),x]);
   let weak=null;
   for(let width=10;width<=1300 && performance.now()<deadline;width*=3) {
     const seen=new Set();
-    let beam=[root,raw],more=false;
+    let beam=roots.slice(),more=false;
     for(let depth=0;depth<34 && beam.length;depth++) {
       const next=[];
       for(const at of beam) {
