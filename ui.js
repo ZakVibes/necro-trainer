@@ -2,7 +2,7 @@
 const E=NecroEngine,P=NecroPlay,$=id=>document.getElementById(id);
 const touch=matchMedia("(hover: none)").matches,small=matchMedia("(max-width: 820px)");
 const {R,S,N,T}=E;
-let board,pos,s,past,log,over,walk=null,shown=null,hints=0;
+let board,pos,s,seed,pile=null,past,log,over,walk=null,shown=null,hints=0;
 
 // ---------- small helpers
 const el=(tag,props={},...kids)=>{const x=Object.assign(document.createElement(tag),props);x.append(...kids);return x;};
@@ -187,7 +187,7 @@ function commit(next,text,more={}){
   past.push({s,log:log.slice()});
   if(next.gaps.length>s.gaps.length) toast(short(s.stack.at(-1)?.n||"That card")+" isn't covered by the trainer, so it does nothing here.");
   s=next;log.push(text);
-  if(s.picked&&!past.at(-1).s.picked) check();
+  if(s.picked&&!past.at(-1).s.picked) {pile={s,log:log.slice(),past:past.slice()};check();}
   if(s.win) won(); render();
   if(usable(s).length>usable(past.at(-1).s).length&&$("lentblock").getBoundingClientRect().top>innerHeight*.6) $("lentblock").scrollIntoView({block:"center"});
   if(s.win&&small.matches) $("answer").scrollIntoView({block:"center"});
@@ -501,7 +501,7 @@ function load(b){
   $("foes").value=b.foe?.length||"";if(b.kind==="before")$("kind").value="before";else if($("kind").value==="before")$("kind").value="";
   render();
 }
-function reset(){stop();if(board.kind==="before"){pos={...board};for(const z of["hand","graveyard","library","exile"])pos[z]=board[z].map(i=>BOARD_NAMES[i]);shown=null;hints=0;}warned=new Set();s=P.start(pos,(Math.random()*2**31)|0,seats(board));past=[];log=[];over=skipped=false;walk=null;}
+function reset(cards){stop();seed=cards??(Math.random()*2**31|0);pile=null;if(board.kind==="before"){pos={...board};for(const z of["hand","graveyard","library","exile"])pos[z]=board[z].map(i=>BOARD_NAMES[i]);shown=null;hints=0;}warned=new Set();s=P.start(pos,seed,seats(board));past=[];log=[];over=skipped=false;walk=null;}
 function fresh(){
   if($("deck").value==="own"&&mine){const b=dealt(Math.floor(Math.random()*1e9));if(b){load(b);scrollTo(0,0);return;}toast("Couldn't deal a board from that deck.");$("deck").value="";}
   const ok=pool().filter(b=>(!$("deck").value||b.deck===$("deck").value)&&(!$("kind").value||b.kind===$("kind").value)&&(!$("level").value||!b.level||b.level===+$("level").value));
@@ -517,7 +517,15 @@ for(const k of picks){$(k).value=saved[k]||"";$(k).onchange=async()=>{
   if(k==="foes"&&$("foes").value&&$("kind").value==="before")$("kind").value="";store.set("picks",Object.fromEntries(picks.map(x=>[x,$(x).value])));fresh();};}
 $("filters").onclick=()=>$("filters").setAttribute("aria-expanded",$("picks").classList.toggle("open"));
 $("undo").onclick=()=>{const x=past.pop();if(!x)return;s=x.s;log=x.log;over=skipped=false;if(s.picked===false){stop();shown=null;}render();};
-$("restart").onclick=()=>{reset();render();};
+// Before Necropotence: replay the same pile, or the whole turn with the same or a new shuffle.
+$("restart").onclick=async()=>{
+  if(board.kind!=="before"){reset();render();return;}
+  const got=await askList("Restart",[...(s.picked&&pile?[{label:"Same pile",k:"pile"}]:[]),{label:"Main phase, same shuffle",k:"same"},{label:"Main phase, new shuffle",k:"new"}]);
+  if(!got) return;
+  if(got.k==="pile"){s=pile.s;log=pile.log.slice();past=pile.past.slice();warned=new Set();over=skipped=false;walk=null;}
+  else reset(got.k==="same"?seed:undefined);
+  render();
+};
 $("giveup").onclick=()=>{shown=true;render();};
 const byHash=()=>mine&&/^#mine-\d+$/.test(location.hash)?(board?.own&&board.id===location.hash.slice(1)?board:dealt(+location.hash.slice(6))):[...BOARDS,...FOES,...BEFORE].find(b=>b.id===decodeURIComponent(location.hash.slice(1)));
 onhashchange=()=>{const b=byHash();if(b&&b!==board)load(b);};
