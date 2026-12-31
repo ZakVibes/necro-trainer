@@ -33,13 +33,13 @@ function finish(root,deadline) {
   const tops=["Mystical Tutor","Scheming Symmetry","Vampiric Tutor","Imperial Seal"];
   const canTutor=s=>tutors.some(n=>has(s,n)) || e.has(s,"Wishclaw Talisman") ||
     tops.some(n=>has(s,n)) && (has(s,W) || has(s,"Gitaxian Probe"));
-  const goal=s=>wheel.find(n=>has(s,n)) || (canTutor(s)?wheel.find(n=>s.library.includes(n)):null);
+  const goal=s=>wheel.find(n=>has(s,n)) || (canTutor(s)?wheel.find(n=>e.mayFind(s,n)):null);
   // If a wheel is still in the library, fetch it before a partial self-mill
   // hides its location. Keep the spell on the stack while cracking LED if
   // necessary. All changes are on a temporary branch until the tutor works.
   function fetchWheel() {
     const s=current.s, wanted=goal(s);
-    if(!wanted || has(s,wanted) || !s.library.includes(wanted) || e.size(s)<8) return false;
+    if(!wanted || has(s,wanted) || !e.mayFind(s,wanted) || e.size(s)<8) return false;
     const start=current;
     for(const tutor of [...tutors,"Wishclaw Talisman",...tops]) {
       current=start;
@@ -211,8 +211,8 @@ function progress(s,balanced) {
   const wheelReady=wheel.some(n=>cards.includes(n));
   const search=cards.filter(n=>e.tutors.includes(n) && !e.topTutors.includes(n)).length;
   const tutorsOnStack=s.stack.some(q=>e.tutors.includes(q.n) && (q.n!=="Wishclaw Talisman" || q.kind==="wish"));
-  const future=s.top.some(n=>targets.includes(n)) && cards.some(n=>[W,"Gitaxian Probe",X,"Chromatic Star"].includes(n));
-  const shortage=targets.some(n=>!isCombo(s,n) && !s.library.includes(n));
+  const future=(s.top.some(n=>targets.includes(n)) || targets.includes(s.next)) && cards.some(n=>[W,"Gitaxian Probe",X,"Chromatic Star"].includes(n));
+  const shortage=targets.some(n=>!isCombo(s,n) && !e.mayFind(s,n));
   const manaHalf=pool.some(c=>c.includes("R"))+pool.some(c=>c.includes("B"))+pool.some(c=>c.includes("U"));
   const keyMana=Number(pool.some(c=>c.includes("B")) && search>0)*6+Number(pool.some(c=>c.includes("R")) && !active)*5;
   const lock=e.has(s,D)?1:0;

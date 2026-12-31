@@ -151,7 +151,7 @@ const remove = (a,n) => {
 };
 function initial(p, lucky=false) {
   // A position met during real play (the app's before-Necropotence boards): the library order is unknown again.
-  if(p.state) {const s=clone(p.state);return Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null,triggers:false});}
+  if(p.state) {const s=clone(p.state);return Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null,triggers:false,maybe:[],next:null});}
   const board = (p.permanents || []).map(x=>x.name);
   const tapped = (p.permanents || []).filter(x=>x.tapped).map(x=>x.name);
   if (p.rograkh) board.push(R);
@@ -168,13 +168,35 @@ function initial(p, lucky=false) {
     board,tapped,sick:[], hand:zone(p.hand), grave:zone(p.graveyard), library:zone(p.library),
     unknown:0, hidden:[], top:[], playable:[], stack:[], mana:mana.sort(),
     ops:(p.opponents?.libraries || [91,91,91]).slice(), hands:(p.opponents?.hands || [7,7,7]).slice(),
-    drew:[0,0,0], lent:[], loan:[],
+    drew:[0,0,0], lent:[], loan:[], maybe:[], next:null,
     storm:p.storm || 0, rog:p.casts?.[0] ?? (p.rograkh_casts || 0), sil:p.casts?.[1] ?? (p.silas_casts || 0), luck:!!p.caverns_luck,
     mantle:p.mantle_on_rograkh ? R : null, chrome:p.chrome_colors || "",fellwar:p.fellwar_colors || "",
     flash:false, rain:false, will:false, win:null, lost:false, random:[], gaps:[], serial:0,
     ...(p.foe?{foe:[].concat(p.foe),theirs:0}:{})};
 }
 const size = s => s.library.length+s.unknown;
+// After an unseen draw the library is no longer known, but each card that was in it is now either still there or one of
+// the unseen cards in our hand: s.maybe. A tutor to hand (or to the top, then drawn: s.next) leaves us holding it both ways;
+// if it was already in hand, the tutor's card is the unseen one instead. tidy() drops this as soon as it stops being true.
+const mayFind = (s,n) => s.library.includes(n) || s.next===n || s.maybe.includes(n);
+const mayFindAny = s => s.library.length+s.maybe.length+(s.next?1:0)>0;
+const surely = [...topTutors,"Demonic Tutor","Demonic Counsel","Diabolic Intent","Beseech the Mirror","Wishclaw Talisman"];
+function tidy(was,s,m) {
+  const kept=s.ok; delete s.ok;
+  const blanks=a=>a.reduce((k,n)=>k+(n===blank),0);
+  if(s.pact || blanks(s.hand)<blanks(was.hand) ||
+    !kept && (s.unknown!==was.unknown || s.library.length!==was.library.length || s.hidden.length!==was.hidden.length)) {
+    s.maybe=[]; s.next=null;
+  } else if(s.next && s.next===was.next) {
+    // The top card only stays put through moves that cannot touch or shuffle the library.
+    const q=was.stack.at(-1);
+    const calm=m.kind==="resolve" || m.kind==="decline" ? q.foe || q.spell && permanent(q.n) || q.n==="Rain of Filth" || q.n===Y ||
+      counters.includes(q.n) || ["Dark Ritual","Cabal Ritual","Culling the Weak","Infernal Plunge","Pyretic Ritual","Seething Song","Rite of Flame"].includes(q.n) ||
+      ["discard","bauble","oracle","untap","equip","key","zone","gain"].includes(q.kind) || (q.kind==="station" || q.n===F) && !!(m.target ?? q.target)
+      : !["fetch","turn","upkeep","necro","foe"].includes(m.kind);
+    if(!calm) {s.maybe.push(s.next);s.next=null;}
+  }
+}
 const devotion = s => s.board.reduce((v,n)=>v+(token(n)?0:symbols(n).split("U").length-1),0);
 const decked = s => s.ops.every(x=>x===0);
 const free = s => s.stack.at(-1)?.kind==="free";
@@ -596,6 +618,7 @@ function* resolution(s,q,quick,want) {
   }
   if(q.kind==="draw" || n===W || n==="Gitaxian Probe" || n==="Manamorphose" || q.kind==="break" || n===J && q.mode!=="mana" || q.kind==="horn") {
     const count=n===J?3:q.kind==="horn"?2:1;
+    if(s.next && q.kind!=="break" && q.kind!=="horn" && n!==J) {yield {...base,take:[s.next]};return;}
     for(const take of outcomes(s,count,quick,want?.take)) yield {...base,take};
     return;
   }
@@ -669,6 +692,12 @@ function* resolution(s,q,quick,want) {
         else if(!s.hand.length) yield {...base,find,discard:find};
       } else yield {...base,find};
     }
+    if((s.maybe.length || s.next) && size(s) && !s.pact && surely.includes(n) && (n!=="Demonic Counsel" || types.size>=4))
+      for(const find of s.next?[...s.maybe,s.next]:s.maybe) {
+        if(n==="Mystical Tutor" && !instant(find) && !sorceries.includes(find)) continue;
+        if(n==="Enlightened Tutor" && !isArtifact(find) && !enchantments.includes(find)) continue;
+        yield {...base,find};
+      }
     if(n==="Gamble" && s.hand.length) {
       if(s.lucky || s.hand.length===1) for(const discard of unique(s.hand)) yield {...base,discard};
     } else yield base;
@@ -913,7 +942,7 @@ function* plainMoves(s,quick,want) {
 function legalMoves(s) {return Array.from(moves(s));}
 function clone(s) {
   const t={...s};
-  for(const k of ["board","tapped","sick","hand","grave","library","hidden","top","playable","stack","mana","ops","random","gaps","kept","drew","lent","loan"])
+  for(const k of ["board","tapped","sick","hand","grave","library","hidden","top","playable","stack","mana","ops","random","gaps","kept","drew","lent","loan","maybe"])
     t[k]=s[k].slice();
   return t;
 }
@@ -1026,6 +1055,10 @@ function takeCards(s,take,count,where,source) {
   const k=Math.min(size(s),count);
   const wasUnknown=s.hidden.length>0;
   const known=s.top.slice();
+  if(where==="draw" && s.next) {
+    if(take[0]===s.next && count===1) {s.hand.push(s.next);s.next=null;s.unknown--;s.ok=true;return;}
+    s.maybe.push(s.next);s.next=null;
+  }
   for(const n of take) {
     remove(s.library,n);
     if(s.top[0]===n) s.top.shift();
@@ -1056,6 +1089,7 @@ function takeCards(s,take,count,where,source) {
       s.hidden=[];
     } else s.grave.push(...Array(s.hidden.length-s.unknown).fill(blank));
   } else {
+    if(where==="draw" && !s.lucky) {s.maybe.push(...s.library);s.ok=true;}
     s.unknown+=s.library.length-rest;
     s.library=[];
     s.hidden=[];
@@ -1195,11 +1229,14 @@ function resolve(s,m) {
     }
   } else if(tutors.includes(n) && seeks(q)) {
     s.top=[];
+    if(s.next) {s.maybe.push(s.next);s.next=null;}
     if(m.find) {
-      if(topTutors.includes(n)) s.top=[m.find];
+      const unsure=!s.library.includes(m.find);
+      if(unsure) {remove(s.maybe,m.find);s.ok=true;}
+      if(topTutors.includes(n)) {if(unsure) s.next=m.find;else s.top=[m.find];}
       else {
-        remove(s.library,m.find);
-        if(n==="Beseech the Mirror" && q.sac && costs[m.find] && mv(m.find)<=4)
+        if(unsure) s.unknown--;else remove(s.library,m.find);
+        if(n==="Beseech the Mirror" && q.sac && !unsure && costs[m.find] && mv(m.find)<=4)
           push(s,{kind:"free",n:m.find});
         else s.hand.push(m.find);
       }
@@ -1388,6 +1425,7 @@ function applyMove(state,m) {
   }
   if(s.life<=0) s.lost=true;
   if(s.win && s.extra) s.win=s.extra+": "+s.win;
+  if(s.maybe.length || s.next || s.ok) tidy(state,s,m);
   return s;
 }
 function name(m) {
@@ -1634,7 +1672,7 @@ function describe(line,position=null,lucky=false) {
 }
 const api={byHand,bury,foeDrew,flashbacks,other,setup,hybrid,talismans,dorks,shock,fetchTypes,dualTypes,legendary,get any(){return any;},get cmd(){return cmd;},lands:Object.keys(landMana),idle,toEnd,describe,fortunes,keepMove,manaSource,certificate,wheelImpossible,mayBury,reply,initial,legalMoves,moves,applyMove,name,replay,size,devotion,decked,has,fast,graveAccess,
   costs,mv,isLand,isArtifact,isCreature,permanent,instant,topTutors,tutors,refills,omitted,
-  R,S,O,F,B,L,N,D,V,W,A,I,T,G,M,P,C,J,H,X,Y,blank,bird,color};
+  R,S,O,F,B,L,N,D,V,W,A,I,T,G,M,P,C,J,H,X,Y,blank,bird,color,mayFind,mayFindAny};
 if(typeof module!=="undefined" && module.exports) module.exports=api;
 else root.NecroEngine=api;
 })(globalThis);
