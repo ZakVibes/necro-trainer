@@ -269,10 +269,11 @@ const pip={"*":"#b5aca3",W:"#e9e2c0",G:"#4e8a54",U:"#3f83c4",B:"#4a4148",R:"#cc4
 function pipEl(x){const c=/^C+$/.test(x)?["C"]:x.split("");
   if(c.at(-1)==="*")c.pop();
   return el("span",{className:"pip",title:manaWord(x),style:"background:"+(c.length>1?`conic-gradient(${c.map((k,i)=>`${pip[k]} ${i*100/c.length}% ${(i+1)*100/c.length}%`).join(",")})`:pip[c[0]])});}
+const deckName=b=>b.own?mine.commanders.map(n=>n.split(/,| \/\//)[0]).join(" + "):b.deck==="polybrand"?"Polybrand":"Traditional Rog/Si";
 function render(){
   const view=walk?walk.states[walk.i]:s,ms=walk||over?[]:P.moves(s);
   const boardKinds=["pour","shaman","break","sisay","key","wall","relic","zone","tap","mantle","tower","drum","led","rain","treasure","star","wish","draw","station","equip","untap","grisel","horn","fetch"];
-  $("scene").replaceChildren(...(view.extra?[el("b",{textContent:view.upkeep?"Extra turn, upkeep. ":"Extra turn, main phase. "}),"You lose at the end of this turn."]:
+  $("scene").replaceChildren(el("span",{className:"deck",textContent:deckName(board)}),...(view.extra?[el("b",{textContent:view.upkeep?"Extra turn, upkeep. ":"Extra turn, main phase. "}),"You lose at the end of this turn."]:
     board.kind==="before"&&!view.picked?[el("b",{textContent:"Your main phase, turn "+board.turn+". "}),"You have Necropotence. Set up, then pick up your pile."]:
     board.kind!=="gris"?[el("b",{textContent:"Your end step, turn "+board.turn+". "}),"Necropotence just filled your hand. Can you win before the turn ends?"]:
     [el("b",{textContent:"Your main phase, turn "+board.turn+". "}),"Griselbrand filled your hand. Can you win from here?"]));
@@ -366,7 +367,7 @@ function answer(){
     if(v==="UNSURE") k.push(p("It isn't proven impossible. If you find a win, it gets saved."));
     if(v==="LUCK"&&!hints) k.push(p("There is a gamble that can get there, though."));
     if(has){
-      if(hints>0) k.push(p("It wins "+winText(board.reason)+"."));
+      if(hints>0) k.push(p((v==="LUCK"?"With luck, it wins ":"It wins ")+winText(board.reason)+"."));
       if(hints>1){const c=[...new Set(board.line.filter(m=>m.kind==="cast").map(m=>short(m.n)))];k.push(p("First spells: "+c.slice(0,3).join(", ")+"."));}
       if(v==="LUCK"&&hints>1) k.push(p("It needs luck here: "+board.random.map(x=>x.replace(" -> possible win after random refill (conditional)"," into a good refill").replace(/ -> /g," hitting ")).join("; ")+"."));
       if(hints<2) k.push(el("button",{textContent:hints?"Another hint":"Give me a hint",onclick:()=>{hints++;render();}}));
@@ -496,14 +497,14 @@ function load(b){
   stop();E.setup(b.own?mine.setup:null);board=b;pos={...b};for(const z of["hand","graveyard","library","exile"])pos[z]=b[z].map(i=>BOARD_NAMES[i]);
   shown=null;hints=0;reset();history.replaceState(null,"","#"+b.id);
   const st=store.get("stats",{won:0,no:0,seen:[]});if(!b.own&&!st.seen.includes(b.id)){st.seen.push(b.id);store.set("stats",st);}
-  if(b.own) $("deck").value="own";else if($("deck").value==="own") $("deck").value="";
+  if(b.own) $("deck").value="own";else if($("deck").value&&$("deck").value!==b.deck) $("deck").value=b.deck;
   $("mine").hidden=!b.own;
   $("foes").value=b.foe?.length||"";if(b.kind==="before")$("kind").value="before";else if($("kind").value==="before")$("kind").value="";
   render();
 }
 function reset(cards){stop();seed=cards??(Math.random()*2**31|0);pile=null;if(board.kind==="before"){pos={...board};for(const z of["hand","graveyard","library","exile"])pos[z]=board[z].map(i=>BOARD_NAMES[i]);shown=null;hints=0;}warned=new Set();s=P.start(pos,seed,seats(board));past=[];log=[];over=skipped=false;walk=null;}
 function fresh(){
-  if($("deck").value==="own"&&mine){const b=dealt(Math.floor(Math.random()*1e9));if(b){load(b);scrollTo(0,0);return;}toast("Couldn't deal a board from that deck.");$("deck").value="";}
+  if($("deck").value==="own"&&mine){const b=dealt(Math.floor(Math.random()*1e9));if(b){load(b);scrollTo(0,0);return;}toast("Couldn't deal a board from that deck.");$("deck").value="polybrand";}
   const ok=pool().filter(b=>(!$("deck").value||b.deck===$("deck").value)&&(!$("kind").value||b.kind===$("kind").value)&&(!$("level").value||!b.level||b.level===+$("level").value));
   if(!ok.length){toast("No boards fit that choice.");return;}
   const seen=store.get("stats",{seen:[]}).seen,left=ok.filter(b=>!seen.includes(b.id)),from=left.length?left:ok.filter(b=>b!==board);
@@ -511,10 +512,11 @@ function fresh(){
 }
 $("new").onclick=fresh;
 const picks=["deck","kind","foes","level"],saved=store.get("picks",{});
+if(!saved.v) saved.deck||="polybrand";         // "Both" used to be the default
 for(const k of picks){$(k).value=saved[k]||"";$(k).onchange=async()=>{
-  if(k==="deck"&&$("deck").value==="own"&&!mine&&!await askDeck()) $("deck").value=board.own?"own":"";
-  if(k!=="deck"&&$("deck").value==="own"&&$(k).value&&$(k).value!=="before") $("deck").value="";
-  if(k==="foes"&&$("foes").value&&$("kind").value==="before")$("kind").value="";store.set("picks",Object.fromEntries(picks.map(x=>[x,$(x).value])));fresh();};}
+  if(k==="deck"&&$("deck").value==="own"&&!mine&&!await askDeck()) $("deck").value=board.own?"own":board.deck;
+  if(k!=="deck"&&$("deck").value==="own"&&$(k).value&&$(k).value!=="before") $("deck").value="polybrand";
+  if(k==="foes"&&$("foes").value&&$("kind").value==="before")$("kind").value="";store.set("picks",{v:2,...Object.fromEntries(picks.map(x=>[x,$(x).value]))});fresh();};}
 $("filters").onclick=()=>$("filters").setAttribute("aria-expanded",$("picks").classList.toggle("open"));
 $("undo").onclick=()=>{const x=past.pop();if(!x)return;s=x.s;log=x.log;over=skipped=false;if(s.picked===false){stop();shown=null;}render();};
 // Before Necropotence: replay the same pile, or the whole turn with the same or a new shuffle.
