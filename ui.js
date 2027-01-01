@@ -337,7 +337,7 @@ function render(){
     else if(top) A.push(el("button",{textContent:top.kind==="free"?"Beseech: cast or keep "+short(top.n):top.kind==="allocate"||top.kind==="storm"?"Aim the storm copies":top.kind==="discard"?"Let the exile triggers resolve":"Resolve "+short(top.n),onclick:resolveTop}));
     for(const [k,t] of [["pickup","Go to your end step"],["turn","End the turn and take the extra turn"],["upkeep","Finish upkeep"],["pass","Pass the turn and deck everyone"]]){const l=ms.filter(m=>m.kind===k);if(l.length)A.push(el("button",{textContent:t,className:"plain",onclick:()=>act(l)}));}
     if(!s.lost&&!s.adn&&!s.dig&&!s.vault&&!s.brain&&ending()) A.push(el("button",{textContent:"Skip to the win",className:"plain",onclick:()=>{skipped=true;commit(ending(),"Breach, LED, Brain Freeze: skipped to the win");}}));
-    if(s.lost) A.push(el("p",{textContent:s.life<=0?"You're dead: no life left. Undo to go back.":"You lost: you had to draw from an empty library, or a delayed loss caught up. Undo to go back."}));
+    if(s.lost) A.push(el("p",{textContent:s.life<=0?"Lost: out of life.":"Lost: empty library draw or delayed loss trigger."}));
   }
   $("acts").replaceChildren(...A);
   $("undo").disabled=!past.length||!!walk;$("restart").disabled=!past.length&&!walk;$("giveup").disabled=!!shown||over||s.picked===false;
@@ -365,17 +365,17 @@ function solution(){return E.describe(board.line,pos,board.verdict==="LUCK").spl
 function answer(){
   const a=$("answer"),v=board.verdict,k=[];
   if(over){
-    k.push(p("You win "+winText(s.win)+"!","big"));
-    if(v==="WIN") k.push(p(shown?"Same board, your hands on it this time.":"The solver finds a win here too."));
-    if(v==="LUCK") k.push(p("The solver found no guaranteed win here, so either your library was kind or you found something it missed."));
-    if(v==="UNSURE") k.push(p("The solver never found a win on this one. You beat it! Your line is saved in this browser."));
-    if(v==="NO") k.push(p("The solver says this board can't be won, so one of you is wrong. Your line is saved in this browser."));
+    k.push(p("You win "+winText(s.win)+".","big"));
+    if(v==="WIN"&&!shown) k.push(p("The solver finds a win here too."));
+    if(v==="LUCK") k.push(p("Solver found no guaranteed win. Lucky draws or a line it missed."));
+    if(v==="UNSURE") k.push(p("Solver didn't find a win here. Line saved in this browser."));
+    if(v==="NO") k.push(p("Solver marked this unwinnable. Line saved in this browser."));
     if(v!=="WIN"&&v!=="WAIT") k.push(el("button",{textContent:"Copy my line",onclick:()=>navigator.clipboard.writeText(board.id+"\n"+log.map((t,i)=>i+1+". "+t).join("\n")).then(()=>toast("Copied."),()=>toast("Copying was blocked by the browser."))}));
     if(skipped) k.push(el("button",{textContent:"Play it out",onclick:()=>$("undo").onclick()})," ");
     k.push(el("button",{textContent:"Next board",onclick:fresh}));
   } else if(shown){
     const has=v==="WIN"||v==="LUCK";
-    k.push(p({WIN:"There is a win.",LUCK:"No guaranteed win found.",NO:"Correct, there's no win here.",UNSURE:"We couldn't find one either.",WAIT:"Checking your pile…"}[v],"big"));
+    k.push(p({WIN:"There is a win.",LUCK:"No guaranteed win found.",NO:"No win here.",UNSURE:"Solver didn't find a win.",WAIT:"Checking your pile…"}[v],"big"));
     if(v==="NO") k.push(p("The solver checked every line, even with perfect draws."));
     if(v==="UNSURE") k.push(p("It isn't proven impossible. If you find a win, it gets saved."));
     if(v==="LUCK"&&!hints) k.push(p(board.cope?"There is a line, but it's pure cope.":"There is a realistic gamble, though."));
