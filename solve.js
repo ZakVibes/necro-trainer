@@ -2960,6 +2960,7 @@ const decoys=["Fierce Guardianship","Pact of Negation","Deflecting Swat"];
 const rituals=["Dark Ritual","Cabal Ritual","Culling the Weak","Infernal Plunge","Pyretic Ritual","Desperate Ritual","Seething Song","Rite of Flame","Rain of Filth"];
 const rocks=["Sol Ring","Mana Vault","Grim Monolith","Lotus Petal","Mox Opal","Mox Diamond","Mox Amber","Chrome Mox","Arcane Signet",
   "Fellwar Stone","Springleaf Drum","Paradise Mantle","Relic of Legends",...Object.keys(e.talismans)];
+const bargain="Beseech the Mirror";
 const draws=["Gitaxian Probe","Chromatic Star",X];
 const playable=new Set([B,L,O,W,V,I,A,J,"Wishclaw Talisman","Simian Spirit Guide",...rituals,...rocks,...draws,...e.tutors.filter(n=>n!=="Gamble")]);
 const has=(s,n)=>s.hand.includes(n) || s.playable.includes(n) || e.graveAccess(s) && s.grave.includes(n);
@@ -3060,9 +3061,11 @@ function* plays(at) {
   const s=at.s,moves=[...e.moves(s,true)].filter(m=>!e.idle(s,m));
   const casts=variants(s,moves.filter(m=>m.kind==="cast" && playable.has(m.n) && !(e.tutors.includes(m.n) && !e.mayFindAny(s))));
   const free=s.board.includes(X)?[X]:[];
+  // Beseech casts what it finds for free if it eats something: a rock that is already tapped costs nothing.
+  const spare=s.board.find(n=>rocks.includes(n) && s.tapped.includes(n)) || [e.N,e.D].find(n=>s.board.includes(n));
   for(const m of casts) {
     if(free.length && !m.pay.length) continue;                     // our own Bauble would counter it
-    if(m.sac && ![R,S].includes(m.sac) && m.sac!==e.T) continue;
+    if(m.sac && ![R,S].includes(m.sac) && m.sac!==e.T && !(m.n===bargain && m.sac===spare)) continue;
     if(m.n==="Rain of Filth" && s.rain || m.n===W && s.flash && !s.next && !s.top.length && !s.library.length) continue;
     const up=node(at,m);
     yield* settle(up);
