@@ -356,10 +356,10 @@ function progress(s,balanced) {
     Math.min(s.storm,12)*1.5+Number(e.has(s,"Wishclaw Talisman"))*17+Number(e.has(s,G))*4-
     lock*55-Number(e.has(s,X))*18-(e.waits(stack)?0:s.stack.length*2)+(balanced?Number(future)*36-Number(shortage)*85:0);
 }
-function options(s,balanced) {
+function options(s,balanced,moves=e.moves) {
   const q=s.stack.at(-1), missing=targets.filter(n=>!isCombo(s,n));
   const list=[];
-  for(const m of e.moves(s,true)) {
+  for(const m of moves(s,true)) {
       if(e.idle(s,m)) continue;
     const n=m.n;
     let rank=0;
@@ -430,7 +430,7 @@ function setup(p,lucky,deadline,key,stats,balanced=false) {
            best.line.at(-1).n==="deck-out") best=finished;
         if(finished.line.at(-1).n!=="deck-out" || finished.proof) return best;
       }
-      for(const {m,rank} of options(state,balanced)) {
+      for(const {m,rank} of options(state,balanced,stats.moves)) {
         const next=node(parent,m);
         if(next.s.lost || next.s.gaps.length>state.gaps.length) continue;
         const k=key(next.s);

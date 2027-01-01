@@ -378,9 +378,9 @@ function answer(){
     k.push(p({WIN:"There is a win.",LUCK:"No guaranteed win found.",NO:"Correct, there's no win here.",UNSURE:"We couldn't find one either.",WAIT:"Checking your pile…"}[v],"big"));
     if(v==="NO") k.push(p("The solver checked every line, even with perfect draws."));
     if(v==="UNSURE") k.push(p("It isn't proven impossible. If you find a win, it gets saved."));
-    if(v==="LUCK"&&!hints) k.push(p("There is a gamble that can get there, though."));
+    if(v==="LUCK"&&!hints) k.push(p(board.cope?"There is a line, but it's pure cope.":"There is a realistic gamble, though."));
     if(has){
-      if(hints>0) k.push(p((v==="LUCK"?"With luck, it wins ":"It wins ")+winText(board.reason)+"."));
+      if(hints>0) k.push(p((v!=="LUCK"?"It wins ":board.cope?"If everything goes right, it wins ":"With luck, it wins ")+winText(board.reason)+"."));
       if(hints>1){const c=[...new Set(board.line.filter(m=>m.kind==="cast").map(m=>short(m.n)))];k.push(p("First spells: "+c.slice(0,3).join(", ")+"."));}
       if(v==="LUCK"&&hints>1) k.push(p("It needs luck here: "+board.random.map(x=>x.replace(" -> possible win after random refill (conditional)"," into a good refill").replace(/ -> /g," hitting ")).join("; ")+"."));
       if(hints<2) k.push(el("button",{textContent:hints?"Another hint":"Give me a hint",onclick:()=>{hints++;render();}}));

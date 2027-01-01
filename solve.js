@@ -1764,10 +1764,80 @@ else root.NecroEngine=api;
 
 
 };
+mods["./luck"]=function(module,require){"use strict";
+// Which lucky choices the searches may use. The engine still allows every legal one, and replay checks the line.
+// careful = a gamble has to work whatever Consultation or Pact exiles, and blind draws are duds.
+const e=require("./engine");
+const {C,P,V,W}=e;
+const keys=[e.L,e.F,e.B,e.O,C,P,W,V,e.G,e.Y,"Wheel of Fortune","Windfall","Demonic Tutor","Dark Ritual","Cabal Ritual","Lotus Petal"];
+const luck={careful:false,moves,hides,robust,tidy};
+const dud=s=>s.library.find(n=>e.isLand(n) && !s.top.includes(n)) || s.library.find(n=>!keys.includes(n) && !s.top.includes(n));
+const duds=(s,rest)=>{const lands=rest.filter(n=>e.isLand(n));return lands.length>5?lands:lands.concat(rest.filter(n=>!e.isLand(n) && !keys.includes(n)).slice(0,6-lands.length));};
+// Consultation for Pact: name what Pact would find. Floodcaller while Borne is still there: take Borne.
+function hides(s,m) {
+  return m.kind==="resolve" && !!m.find && (m.n===C && m.find===P || m.find===V && s.library.includes(W));
+}
+function* moves(s,quick) {
+  const seen=new Set();
+  for(const m of e.moves(s,quick || luck.careful)) {
+    if(hides(s,m)) continue;
+    if(!s.lucky) {yield m;continue;}
+    const dig=m.kind==="resolve" && [C,P].includes(m.n) && m.find && !s.top.length;
+    if(dig && (quick || luck.careful)) {
+      const rest=s.library.filter(n=>n!==m.find);
+      if(luck.careful) {
+        // Every useful card is gone, but enough lands are left that an empty library is not free either.
+        const keep=duds(s,rest);
+        if(rest.length-keep.length>=(m.skip||[]).length) yield {...m,skip:rest.filter(n=>!keep.includes(n))};
+      } else {
+        // The exiled cards are unknown: don't let deck list order throw the key cards away.
+        rest.sort((a,b)=>keys.includes(a)-keys.includes(b));
+        yield {...m,skip:rest.slice(0,(m.skip||[]).length)};
+      }
+      continue;
+    }
+    if(luck.careful) {
+      // Paying life for the last cards only works when the dig happened to go deep.
+      if(m.kind==="necro" && !s.top.length) continue;
+      if(m.refill || m.n==="Gamble" && m.kind==="resolve" && s.hand.length) continue;
+      const blind=(m.take||[]).filter(n=>!s.top.includes(n));
+      if(blind.length && m.take.length<e.size(s)) {
+        if(m.take.length>1 || blind[0]!==dud(s)) continue;
+      }
+    }
+    yield m;
+  }
+}
+// Only digs and dud draws may be left to chance.
+function robust(p,line) {
+  let s=e.initial(p,true);
+  for(const m of line) {
+    const t=e.applyMove(s,m);
+    if(t.random.length>s.random.length && !(m.kind==="resolve" && [C,P].includes(m.n) && m.find) &&
+      !(m.take?.length===1 && m.take[0]===dud(s))) return false;
+    s=t;
+  }
+  return true;
+}
+// The line with the usual number of exiled cards, or null unless it wins after both a short and a very long dig.
+function tidy(p,line) {
+  const digs=line.filter(m=>m.kind==="resolve" && [C,P].includes(m.n) && m.find);
+  if(!digs.length) return line;
+  const used=new Set(line.flatMap(m=>[...(m.take||[]),m.find]));
+  const version=pick=>line.map(m=>digs.includes(m)?{...m,skip:pick(m)}:m);
+  const short=version(m=>[...m.skip].sort((a,b)=>keys.includes(a)-keys.includes(b)).slice(0,m.n===C?6:0));
+  const ok=x=>{try{return !!e.replay(p,x,true).win;}catch{return false;}};
+  let left=e.initial(p,true).library;
+  const all=version(m=>{const gone=left.filter(n=>n!==m.find && !used.has(n));left=left.filter(n=>n!==m.find && !gone.includes(n));return gone;});
+  return ok(short) && ok(all)?short:null;
+}
+module.exports=luck;
+
+};
 mods["./end-step"]=function(module,require){// Pre-flash reachability. The engine is the sole source of actions and
 // transitions. This file supplies an optimistic bound and an exact frontier.
 "use strict";
-const e=require("./engine");
+const e=require("./engine"), luck=require("./luck");
 const {W,V,B,L,F,G,C,P,I,A,H,X}=e;
 const offer="An Offer You Can't Refuse";
 const flare="Flare of Duplication";
@@ -1863,7 +1933,7 @@ function bound(s,withoutExtra=false) {
 function frontier(p,deadline,stats,key) {
   const initial=e.initial(p,true);
   const pending=[{s:initial,depth:0}], seen=new Set(), exits=new Map(), gaps=new Set();
-  let complete=true, win=null, conditional=null, pass=null;
+  let complete=true, skipped=false, win=null, conditional=null, pass=null;
   const addGap=x=>gaps.add(x);
   while(pending.length) {
     if(performance.now()>=deadline || seen.size>=25000*(stats.scale||1)) {complete=false;break;}
@@ -1880,7 +1950,8 @@ function frontier(p,deadline,stats,key) {
     if(s.win) {win=node;break;}
     const proof=bound(s);
     if(proof) {proof.gaps.forEach(addGap);continue;}
-    for(const m of e.moves(s)) {
+    for(const m of luck.careful?luck.moves(s):e.moves(s)) {
+      if(luck.hides(s,m)) {skipped=true;continue;}
       if(e.idle(s,m)) continue;
       if(performance.now()>=deadline) {complete=false;break;}
       if(m.kind==="cast" && e.omitted.includes(m.n)) addGap(m.n);
@@ -1900,7 +1971,7 @@ function frontier(p,deadline,stats,key) {
     }
     if(win || !complete) break;
   }
-  return {complete,exits:[...exits.values()],win,conditional,pass,gaps:[...gaps],states:seen.size};
+  return {complete:complete && !skipped && !luck.careful,exits:[...exits.values()],win,conditional,pass,gaps:[...gaps],states:seen.size};
 }
 module.exports={bound,frontier};
 
@@ -2263,10 +2334,10 @@ function progress(s,balanced) {
     Math.min(s.storm,12)*1.5+Number(e.has(s,"Wishclaw Talisman"))*17+Number(e.has(s,G))*4-
     lock*55-Number(e.has(s,X))*18-(e.waits(stack)?0:s.stack.length*2)+(balanced?Number(future)*36-Number(shortage)*85:0);
 }
-function options(s,balanced) {
+function options(s,balanced,moves=e.moves) {
   const q=s.stack.at(-1), missing=targets.filter(n=>!isCombo(s,n));
   const list=[];
-  for(const m of e.moves(s,true)) {
+  for(const m of moves(s,true)) {
       if(e.idle(s,m)) continue;
     const n=m.n;
     let rank=0;
@@ -2337,7 +2408,7 @@ function setup(p,lucky,deadline,key,stats,balanced=false) {
            best.line.at(-1).n==="deck-out") best=finished;
         if(finished.line.at(-1).n!=="deck-out" || finished.proof) return best;
       }
-      for(const {m,rank} of options(state,balanced)) {
+      for(const {m,rank} of options(state,balanced,stats.moves)) {
         const next=node(parent,m);
         if(next.s.lost || next.s.gaps.length>state.gaps.length) continue;
         const k=key(next.s);
@@ -2950,6 +3021,7 @@ const fortune=require("./fortune");
 const {gather}=require("./gather");
 const {prefer,shorten}=require("./shorten");
 const refill=require("./refill");
+const luck=require("./luck");
 const {R,S,O,F,B,L,N,D,V,W,A,I,T,G,P,C,J,X,Y}=e;
 const offer="An Offer You Can't Refuse";
 const wheels=["Wheel of Fortune","Windfall"];
@@ -3013,7 +3085,8 @@ function context(s) {
   const ready=s.main || s.flash || e.has(s,"Leyline of Anticipation");
   const enabled=ready || e.has(s,V);
   const oracle=available(s,O) || onStack(s,O) || e.has(s,O);
-  const empty=available(s,C) || available(s,P) || onStack(s,C) || onStack(s,P);
+  const empty=available(s,C) || available(s,P) || onStack(s,C) || onStack(s,P) ||
+    luck.careful && (available(s,Y) || onStack(s,Y)) && (s.grave.includes(C) || s.grave.includes(P));   // Will casts them again
   const combo=e.has(s,B);
   const freeze=available(s,F) || onStack(s,F);
   const led=e.has(s,L) || available(s,L) || onStack(s,L);
@@ -3136,7 +3209,7 @@ function rank(s,m,c) {
   if(rocks.includes(n)) return cheap(n)?95:76;
   if(n===G) return c.combo?97:59;
   if(n===I || n===A) return 91;
-  if(n===Y) return c.combo?0:81;
+  if(n===Y) return c.combo?0:luck.careful && c.oracle && c.empty && c.ready?150:81;
   if(n==="Chain of Vapor") return rocks.includes(m.target) && s.tapped.includes(m.target)?88:22;
   if(wheels.includes(n)) return c.decked?230:s.lucky?49:0;
   if(e.refills.includes(n)) return s.lucky?58:0;
@@ -3158,6 +3231,7 @@ function score(s,c,depth,moveRank) {
   if(stack?.kind==="storm" || stack?.kind==="allocate" || stack?.copy) bonus=11;
   if(stack?.kind==="free" || stack?.kind==="oracle") bonus=40;
   if(c.decked) bonus+=100;
+  if(luck.careful) bonus+=(s.flash?35:0)+(s.will && c.oracle && c.empty?45:0);
   return ready+board+engine+finish+deck+bonus+mana*5+Math.min(s.storm,15)*2+
     (c.ready?10:0)+(c.oracle?9:0)+(c.empty?6:0)+(c.blue?3:0)+(c.black?2:0)+
     Math.min(18,moveRank/8)-depth*0.85;
@@ -3167,7 +3241,7 @@ function choices(s,c) {
   const choices=[];
   // This is a witness finder, not an exhaustive search. Never use an empty
   // heap, a low score, limited fuel choices or a timeout to prove NO.
-  for(const m of e.moves(s,true)) {
+  for(const m of luck.moves(s,true)) {
       if(e.idle(s,m)) continue;
     if(q && m.kind!=="resolve" && m.kind!=="decline" && m.kind!=="pass" && m.kind!=="foe") {
       const response=m.kind==="cast" && (m.aim || q.kind==="oracle" && [C,P].includes(m.n) ||
@@ -3178,6 +3252,8 @@ function choices(s,c) {
     }
     let r=rank(s,m,c);
     if(m.gy && r>0) r+=c.combo || available(s,B) || available(s,Y)?1:-1;     // graveyard fuel is worth most with Breach
+    // Spend colorless and red first, blue last.
+    if(luck.careful && r>0 && m.pay) for(const x of m.pay) r-=x==="C"?0:x.length>1?0.4:x==="U"?0.3:x==="B"?0.2:0.1;
     if(r>0) choices.push({m,r});
   }
   choices.sort((a,b)=>b.r-a.r);
@@ -3200,6 +3276,7 @@ function hunt(p,lucky,deadline,stats,exits=[],onlyExits=false,end=false) {
   if(!onlyExits) queue.push({s:root,score:0,depth:0});
   for(const node of exits) queue.push({...node,score:score(node.s,context(node.s),node.depth,100)});
   let pass=null, conditional=null;
+  const fine=x=>!stats.accept || stats.accept(x.line);
   while(queue.a.length && performance.now()<deadline && visited.size<22000*(stats.scale||1)) {
     const node=queue.pop(), s=node.s;
     const key=canonical(s);
@@ -3209,10 +3286,10 @@ function hunt(p,lucky,deadline,stats,exits=[],onlyExits=false,end=false) {
     const c=context(s);
     if(c.combo && c.freeze && c.led) {
       const line=combo.finish(node,deadline);
-      if(line && (line.line.at(-1).kind!=="pass" || line.proof)) return line;
+      if(line && (line.line.at(-1).kind!=="pass" || line.proof) && fine(line)) return line;
       if(line) pass=prefer(pass,line);
     }
-    if(!c.combo && c.oracle) {const line=combo.oracle(node,deadline);if(line) return line;}
+    if(!c.combo && c.oracle) {const line=combo.oracle(node,deadline);if(line && fine(line)) return line;}
     if(c.decked && !s.stack.length && !s.extra) {
       const m={kind:"pass",n:"deck-out"};
       const proof=e.wheelImpossible(s);
@@ -3227,7 +3304,7 @@ function hunt(p,lucky,deadline,stats,exits=[],onlyExits=false,end=false) {
       if(next.win) {
         if(next.win==="possible refill" || next.win.endsWith(": possible refill")) {
           if(!conditional) conditional={line:lineOf(child)};
-        } else return {line:lineOf(child)};
+        } else if(!stats.accept || fine({line:lineOf(child)})) return {line:lineOf(child)};
       } else {
         child.score=score(next,context(next),child.depth,r);
         queue.push(child);
@@ -3235,6 +3312,57 @@ function hunt(p,lucky,deadline,stats,exits=[],onlyExits=false,end=false) {
     }
   }
   return pass || conditional;
+}
+// Step by step for the careful gambles: keep the best positions of each depth, a few of every kind. Only finds witnesses.
+function beam(p,deadline,stats) {
+  const grade=(s,c)=>{
+    const up=s.board.filter(n=>!s.tapped.includes(n) && (rocks.includes(n) || n===T || e.isLand(n))).length;
+    const oracleUp=s.stack.some(q=>q.kind==="oracle"), ready=c.ready?1:0;
+    return ready*60+(s.will || onStack(s,Y)?c.oracle && c.empty?110:40:0)+(c.oracle?25:0)+(c.empty?25:0)+(c.combo?40:0)+(c.combo && c.freeze?25:0)+(c.combo && c.led?20:0)+
+      // Oracle on the stack is worth something only if Consultation or Pact can be cast right now.
+      (oracleUp?(available(s,C) && c.black>0 || available(s,P) && c.black>0 && s.mana.length>1 || onStack(s,C) || onStack(s,P) || e.size(s)<=e.devotion(s)?150:-250):0)+Math.min(12,s.mana.length+up)*6+Math.min(2,c.blue)*5+Math.min(3,c.black)*4+
+      (available(s,Y) && !s.will && !onStack(s,Y)?12:0)+Math.min(7,s.grave.length)*2+(c.combo?Math.min(s.storm,12):0);
+  };
+  for(const width of [60,200,600]) {
+    let level=[{s:e.initial(p,true),depth:0}];
+    const seen=new Set();
+    for(let depth=0;depth<45 && level.length;depth++) {
+      const next=[];
+      for(const node of level) {
+        if(performance.now()>=deadline) return null;
+        stats.nodes++;
+        const s=node.s, c=context(s);
+        if(c.combo && c.freeze && c.led) {
+          const line=combo.finish(node,deadline);
+          if(line && line.line.at(-1).kind!=="pass" && stats.accept(line.line)) return line;
+        }
+        for(const {m} of choices(s,c)) {
+          if(m.kind==="pass") continue;
+          const t=e.applyMove(s,m);
+          if(t.lost || t.gaps.length>s.gaps.length) continue;
+          const child={s:t,move:m,parent:node,depth:depth+1};
+          if(t.win) {const line=lineOf(child);if(stats.accept(line)) return {line};continue;}
+          const k=canonical(t);
+          if(seen.has(k)) continue;
+          seen.add(k);
+          const d=context(t);
+          child.score=grade(t,d);
+          child.type=[d.ready,t.will,d.oracle,d.empty,d.combo,t.stack.at(-1)?.n,Math.min(6,t.mana.length),Math.min(2,d.blue)].join();
+          next.push(child);
+        }
+      }
+      next.sort((a,b)=>b.score-a.score);
+      const kinds=new Map();
+      level=[];
+      for(const x of next) {
+        const k=kinds.get(x.type)||0;
+        if(k>=Math.max(3,width/20)) continue;
+        kinds.set(x.type,k+1);level.push(x);
+        if(level.length>=width) break;
+      }
+    }
+  }
+  return null;
 }
 // Exact DFS for small positions. No move ranking, depth cutoff, or dominance
 // pruning. A repeated canonical state has identical legal continuations.
@@ -3282,8 +3410,29 @@ function afterwards(p,ms=700) {
   const end=performance.now()+ms, stats={nodes:0,scale:1};
   return combo.opening(p,performance.now()+ms*0.4) || hunt(p,false,end,stats);
 }
+// A gamble that works whatever Consultation exiles beats one that needs the right cards to survive or blind draws.
 function solve(p,ms=3000) {
-  const start=performance.now(), end=start+ms, stats={nodes:0,scale:Math.min(8,Math.max(1,ms/8000))};
+  luck.careful=false;
+  const r=search(p,ms);
+  return ["LUCK","UNSURE"].includes(r.verdict)?careful(p,r,ms):r;
+}
+function careful(p,r,ms) {
+  const s=e.initial(p,true);
+  if(![C,P].some(n=>s.hand.includes(n) || e.mayFind(s,n))) return r;
+  const start=performance.now(), end=start+ms*0.5, stats={nodes:0,scale:Math.min(8,Math.max(1,ms/8000)),moves:luck.moves,
+    accept:line=>!e.replay(p,line,true).win.includes("refill") && luck.robust(p,line) && !!luck.tidy(p,line)};
+  luck.careful=true;
+  try {
+    let found=beam(p,start+ms*0.3,stats) || hunt(p,true,end,stats);
+    if(!found || !stats.accept(found.line)) return r;
+    const short=shorten(p,found,true,performance.now()+Math.min(850,ms*0.12));
+    if(stats.accept(short.line)) found=short;
+    const line=luck.tidy(p,found.line), replay=e.replay(p,line,true);
+    return {...r,verdict:"LUCK",reason:replay.win,line,random:replay.random,notes:replay.notes,careful:true,time:r.time+Math.round(performance.now()-start)};
+  } finally {luck.careful=false;}
+}
+function search(p,ms) {
+  const start=performance.now(), end=start+ms, stats={nodes:0,scale:Math.min(8,Math.max(1,ms/8000)),moves:luck.moves};
   function done(verdict,reason,line=[],extra={}) {
     return {id:p.id,verdict,reason,line,time:Math.round(performance.now()-start),nodes:stats.nodes,...extra};
   }
@@ -3367,13 +3516,74 @@ function solve(p,ms=3000) {
   }
   return done("UNSURE","Search budget exhausted without a proof");
 }
-module.exports={solve,exhaustive,canonical,afterwards};
+module.exports={solve,careful,exhaustive,canonical,afterwards};
 
 
+
+};
+mods["./chance"]=function(module,require){"use strict";
+// How often a gamble gets there. Two counts on shuffled libraries, the better one wins:
+// played exactly as written, and played up to the first lucky step and then solved again with the cards that really came.
+const e=require("./engine"),refill=require("./refill"),{C,P}=e;
+function random(seed) {
+  return ()=>{seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;};
+}
+function mix(a,rnd) {a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+// The same move with the cards that are really there, or null if it misses.
+function real(s,m,order) {
+  if(m.kind==="resolve" && [C,P].includes(m.n) && m.find) {
+    const i=order.indexOf(m.find);
+    return i<(m.n===C?6:0)?null:{...m,skip:order.slice(0,i)};
+  }
+  if(m.take?.length) return m.take.length>order.length?null:{...m,take:order.slice(0,m.take.length)};
+  return m.find && !order.includes(m.find)?null:m;
+}
+const sorted=(s,order)=>s.top.concat(order.filter(n=>s.library.includes(n) && !s.top.includes(n)));
+function written(p,line,tries=200,deadline=Infinity) {
+  if(!line?.length || e.replay(p,line,true).win.includes("refill")) return null;
+  const rnd=random(7);
+  let wins=0,k=0;
+  for(;k<tries && performance.now()<deadline;k++) {
+    let s=e.initial(p,true),order=mix(s.library,rnd);
+    const played=[];
+    try {
+      for(const old of line) {
+        order=sorted(s,order);
+        const m=real(s,old,order);
+        if(!m) throw 0;
+        s=e.applyMove(s,m);
+        if(s.lost) throw 0;
+        if(m.find && ![C,P].includes(m.n)) order=mix(order,rnd);
+        played.push(m);
+      }
+      if(e.replay(p,played,true).win) wins++;
+    } catch {}
+  }
+  return k?wins/k:0;
+}
+function adapted(p,line,search,tries=24,deadline=Infinity) {
+  let s=e.initial(p,true),i=0;
+  for(;i<line.length;i++) {const t=e.applyMove(s,line[i]);if(t.random.length>s.random.length || t.win) break;s=t;}
+  const m=line[i],rnd=random(11);
+  if(!m) return 0;
+  let wins=0,k=0;
+  for(;k<tries && performance.now()<deadline;k++) {
+    try {
+      let t;
+      if(/refill/.test(e.applyMove(s,m).win||"")) t=refill.deal(s,m,rnd);
+      else {const x=real(s,m,sorted(s,mix(s.library,rnd)));t=x && e.applyMove(s,x);}
+      if(t && !t.lost && (t.win || search({state:t}))) wins++;
+    } catch {}
+  }
+  return k?wins/k:0;
+}
+module.exports={written,adapted};
 
 };
 const {solve}=load("./solver");
 onmessage=({data:{key,state,ms,deck}})=>{let r;load("./engine").setup(deck);try{r=solve({id:key,state},ms);}catch(err){r={verdict:"UNSURE",reason:String(err),line:[]};}
   // The loss proofs were written for a fresh end step: do not trust them after an unusual main phase.
   if(r.verdict.startsWith("NO")&&(r.verdict!=="NO"||state.flash||state.rain||state.will||state.debt||state.playable.length||state.future||state.down?.length)) r={...r,verdict:"UNSURE"};
-  postMessage({key,verdict:r.verdict,reason:r.reason,line:r.line||[],random:r.random||[]});};
+  // Same measure as chance-run.js, with less time.
+  let cope=false;if(r.verdict==="LUCK"&&!r.careful){const c=load("./chance"),p={id:key,state},t=performance.now();cope=(c.written(p,r.line,60,t+800)||0)<0.25&&c.adapted(p,r.line,x=>load("./solver").afterwards(x,500),12,t+4000)<0.25;}
+  postMessage({key,verdict:r.verdict,reason:r.reason,line:r.line||[],random:r.random||[],cope});};
