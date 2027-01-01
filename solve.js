@@ -1767,10 +1767,11 @@ else root.NecroEngine=api;
 mods["./luck"]=function(module,require){"use strict";
 // Which lucky choices the searches may use. The engine still allows every legal one, and replay checks the line.
 // careful = a gamble has to work whatever Consultation or Pact exiles, and blind draws are duds.
+// modest = blind draws (Jeska's Will, Borne, Probe) are duds, everything else may be lucky.
 const e=require("./engine");
 const {C,P,V,W}=e;
 const keys=[e.L,e.F,e.B,e.O,C,P,W,V,e.G,e.Y,"Wheel of Fortune","Windfall","Demonic Tutor","Dark Ritual","Cabal Ritual","Lotus Petal"];
-const luck={careful:false,moves,hides,robust,tidy};
+const luck={careful:false,modest:false,moves,hides,robust,tidy};
 const dud=s=>s.library.find(n=>e.isLand(n) && !s.top.includes(n)) || s.library.find(n=>!keys.includes(n) && !s.top.includes(n));
 const duds=(s,rest)=>{const lands=rest.filter(n=>e.isLand(n));return lands.length>5?lands:lands.concat(rest.filter(n=>!e.isLand(n) && !keys.includes(n)).slice(0,6-lands.length));};
 // Consultation for Pact: name what Pact would find. Floodcaller while Borne is still there: take Borne.
@@ -1782,6 +1783,12 @@ function* moves(s,quick) {
   for(const m of e.moves(s,quick || luck.careful)) {
     if(hides(s,m)) continue;
     if(!s.lucky) {yield m;continue;}
+    if(luck.modest && m.kind==="resolve" && m.n!==e.F && m.take?.some(n=>!s.top.includes(n))) {
+      const known=s.top.slice(0,m.take.length),rest=s.library.filter(n=>!s.top.includes(n));
+      const take=[...known,...duds(s,rest).slice(0,m.take.length-known.length)],id=take.join("|");
+      if(take.length===m.take.length && !seen.has(id)) {seen.add(id);yield {...m,take};}
+      continue;
+    }
     const dig=m.kind==="resolve" && [C,P].includes(m.n) && m.find && !s.top.length;
     if(dig && (quick || luck.careful)) {
       const rest=s.library.filter(n=>n!==m.find);
@@ -1951,9 +1958,10 @@ function frontier(p,deadline,stats,key) {
     const proof=bound(s);
     if(proof) {proof.gaps.forEach(addGap);continue;}
     for(const m of luck.careful?luck.moves(s):e.moves(s)) {
+      // First the clock: a hidden Consultation or Pact comes with endless lists of exiled cards.
+      if(performance.now()>=deadline) {complete=false;break;}
       if(luck.hides(s,m)) {skipped=true;continue;}
       if(e.idle(s,m)) continue;
-      if(performance.now()>=deadline) {complete=false;break;}
       if(m.kind==="cast" && e.omitted.includes(m.n)) addGap(m.n);
       const t=e.applyMove(s,m);
       if(t.lost) continue;
@@ -2367,6 +2375,8 @@ function options(s,balanced,moves=e.moves) {
       else if(e.tutors.includes(n)) rank=80;
       else if(n==="Grim Monolith" || n==="Mana Vault" || n==="Sol Ring") rank=68;
       else if(n==="Culling the Weak" || n==="Dark Ritual") rank=82;
+      // Jeska's Will gets the piece a tutor put on top.
+      else if(n==="Jeska's Will" && balanced && m.mode==="both" && missing.some(x=>s.top.includes(x))) rank=89;
       else if(n==="Gitaxian Probe") rank=55;
       else rank=62;
     } else if(m.kind==="led") {
@@ -2495,7 +2505,8 @@ mods["./fortune"]=function(module,require){"use strict";
 const e=require("./engine");
 const combo=require("./combo");
 const {gather}=require("./gather");
-const {B,F,L,V,W,O,P,C,R,S}=e;
+const luck=require("./luck");
+const {B,F,L,V,W,O,P,C,R,S,J}=e;
 const {node,lineOf}=combo;
 const offer="An Offer You Can't Refuse";
 const fortune="Final Fortune", chance="Last Chance";
@@ -2633,7 +2644,138 @@ function search(p,lucky,deadline,key,stats,hunt,ends=false) {
   }
   return hunt(p,lucky,deadline,stats,candidates,true,ends);
 }
-module.exports={search,openings,keepChoices,startExtra};
+// Necropotence skips our draw, so a card on top of the library needs Jeska's Will (with a commander) or Probe.
+const probe="Gitaxian Probe";
+const reach=s=>[J,probe].filter(n=>s.hand.includes(n) && (n!==J || s.board.some(x=>e.cmd.includes(x))));
+// Like openings, but only the mana, the extra turn and a tutor that puts a missing piece on top.
+function stacked(p,lucky,deadline,key,stats) {
+  const todo=[{s:e.initial(p,lucky),depth:0}],seen=new Set(),out=new Map();
+  const mana=["Dark Ritual","Seething Song","Pyretic Ritual","Cabal Ritual"];
+  while(todo.length && out.size<12 && seen.size<3000 && performance.now()<deadline) {
+    const at=todo.shift(),s=at.s;
+    if(s.lost || s.win || s.extra) continue;
+    const k=key(s);
+    if(seen.has(k)) continue;
+    seen.add(k);stats.nodes++;
+    if(s.future && !s.stack.length && (s.top.length || s.next)) {
+      const id=[s.top[0] || s.next,s.life,s.hand.length].join("|");
+      if(!out.has(id)) out.set(id,at);
+      continue;
+    }
+    if(at.depth>13 || !reach(s).length) continue;
+    const q=s.stack.at(-1);
+    for(const m of e.moves(s,true)) {
+      if(e.idle(s,m)) continue;
+      if(m.kind==="cast") {
+        if(q && !e.waits(q)) continue;
+        if(e.topTutors.includes(m.n)?s.top.length || s.next:![fortune,chance].includes(m.n)?!mana.includes(m.n):s.future) continue;
+      } else if(m.kind==="resolve") {
+        if(q.foe || e.topTutors.includes(q.n) && ![B,L,F,...(s.poly?[]:[O])].includes(m.find) || m.find && s.hand.includes(m.find)) continue;
+      } else if(!spendable(m) || m.kind==="led") continue;
+      const child=node(at,m);
+      if(!child.s.lost) todo.push(child);
+    }
+  }
+  return [...out.values()];
+}
+function keepForTop(s) {
+  const hands=new Map(),top=s.top[0] || s.next,max=Math.min(s.hand.length,e.has(s,e.D)?5:7);
+  const has=n=>s.hand.includes(n),land=duals.find(has) || s.hand.find(e.isLand),wheel=wheels.find(has);
+  function add(...list) {
+    const keep=[];
+    for(const n of list) if(keep.length<max && has(n) && !keep.includes(n)) keep.push(n);
+    for(const n of s.hand) if(keep.length<max && !keep.includes(n)) keep.push(n);
+    const move=e.keepMove(s,keep);
+    if(move) hands.set(keep.slice().sort().join("|"),move);
+  }
+  const tops=top?[null]:e.topTutors.filter(has);
+  for(const draw of reach(s)) for(const t of tops) {
+    const pieces=[draw,t,...[B,L,F].filter(n=>n!==top)],fast=["Mox Amber","Lotus Petal","Dark Ritual"];
+    add(...pieces,land,...fast,"Gamble",offer,wheel,...support);
+    add(...pieces,land,"Mox Amber","Dark Ritual","Gamble",offer,...support);
+    add(...pieces,wheel,land,...fast,...support);
+    add(...pieces,...tutors,land,...fast,...support);
+    add(...pieces,J,probe,land,...fast,"Gamble",...support);
+    if(!s.poly) add(draw,t,...[O,C,P].filter(n=>n!==top),land,...fast,...support);
+  }
+  return [...hands.values()];
+}
+// The best ways to pay for Jeska's Will or Probe while the card on top is what we want: the most blue and the most mana left.
+function takeTop(root,deadline,key) {
+  const want=root.s.top[0],todo=[root],seen=new Set(),out=[];
+  const cheap=["Mox Amber","Lotus Petal","Sol Ring","Mox Opal","Dark Ritual","Rite of Flame","Mana Vault"];
+  const count=(s,c)=>s.mana.filter(x=>!c || x.includes(c)).length+s.board.filter(n=>!s.tapped.includes(n) && (c!=="U" || n!=="Badlands") && e.isLand(n)).length;
+  while(todo.length && out.length<40 && seen.size<1500 && performance.now()<deadline) {
+    const at=todo.shift(),s=at.s;
+    for(const m of luck.moves(s,true)) {
+      if(e.idle(s,m)) continue;
+      if(m.kind==="cast"?s.stack.some(q=>!e.waits(q)) || !(cheap.includes(m.n) || m.n===J && m.mode==="both" || m.n===probe):
+        m.kind!=="resolve" && m.kind!=="land" && (!spendable(m) || m.kind==="led")) continue;
+      const child=node(at,m),t=child.s;
+      if(t.lost || t.gaps.length>s.gaps.length) continue;
+      if(t.hand.includes(want) || t.playable.includes(want)) {out.push(child);continue;}
+      const k=key(t);
+      if(!t.top.length || seen.has(k)) continue;
+      seen.add(k);todo.push(child);
+    }
+  }
+  const worth=s=>count(s,"U")*3+count(s)+s.hand.length+s.storm;
+  return out.sort((a,b)=>worth(b.s)-worth(a.s)).slice(0,2);
+}
+// Show the usual case: Gamble discards something we can miss.
+function settled(s,line,quick) {
+  let at=e.initial({state:s},true);
+  for(const [i,m] of line.entries()) {
+    if(m.n==="Gamble" && m.kind==="resolve" && m.find) for(const discard of new Set(at.hand.filter(n=>![B,L,F].includes(n)))) {
+      const move={...m,discard},t=e.applyMove(at,move),rest=!t.lost && !t.win && quick.another({state:t},300);
+      if(rest && rest.line.at(-1).kind!=="pass") return [...line.slice(0,i),move,...rest.line];
+    }
+    at=e.applyMove(at,m);
+  }
+  return line;
+}
+// quick = {another, afterwards, chance}: short searches from solver.js.
+function onTop(p,lucky,deadline,key,stats,hunt,quick) {
+  const s=e.initial(p,lucky),now=performance.now();
+  if(!reach(s).length || !s.hand.some(n=>e.topTutors.includes(n))) return null;
+  const starts=[...stacked(p,lucky,now+(deadline-now)*0.2,key,stats),...openings(p,lucky,now+(deadline-now)*0.3,key,stats).slice(0,3)];
+  const roots=new Map();
+  for(const at of starts) for(const keep of keepForTop(at.s)) {
+    const root=startExtra(at,keep);
+    if(root && !roots.has(key(root.s))) roots.set(key(root.s),root);
+  }
+  const list=[...roots.values()];
+  if(!list.length) return null;
+  const until=performance.now()+(deadline-performance.now())*0.25,ahead=[];
+  luck.modest=lucky;
+  try {for(const x of list) if(x.s.top.length && performance.now()<until) ahead.push(...takeTop(x,Math.min(until,performance.now()+120),key));}
+  finally {luck.modest=false;}
+  if(!lucky) {
+    const found=gather(p,performance.now()+(deadline-performance.now())*0.6,key,stats,[...ahead,...list]);
+    if(found && found.line.at(-1).kind!=="pass") return found;
+  }
+  const real=x=>x && x.line.at(-1).kind!=="pass" && !(lucky && /refill/.test(e.replay(p,x.line,true).win))?x:null;
+  // First the gambles that don't need a lucky card from Jeska's Will.
+  if(lucky) {
+    luck.modest=true;
+    try {
+      const end=performance.now()+(deadline-performance.now())*0.7;
+      let best=null,most=0;
+      for(const x of [...ahead,...list.filter(x=>x.s.top.length)]) {
+        if(performance.now()>end || most>=0.7) break;
+        const more=quick.another({state:x.s},400);
+        if(!more || !real({line:[...lineOf(x),...more.line]})) continue;
+        luck.modest=false;
+        const line=settled(x.s,more.line,quick),k=quick.chance({state:x.s},line),found={line:[...lineOf(x),...line]};
+        luck.modest=true;
+        if(k>most) {most=k;best=found;}
+      }
+      if(best) return best;
+    } finally {luck.modest=false;}
+  }
+  return real(hunt(p,lucky,deadline,stats,list,true));
+}
+module.exports={search,openings,keepChoices,startExtra,onTop,stacked,keepForTop,takeTop};
 
 };
 mods["./shorten"]=function(module,require){"use strict";
@@ -3022,6 +3164,7 @@ const {gather}=require("./gather");
 const {prefer,shorten}=require("./shorten");
 const refill=require("./refill");
 const luck=require("./luck");
+const {adapted}=require("./chance");
 const {R,S,O,F,B,L,N,D,V,W,A,I,T,G,P,C,J,X,Y}=e;
 const offer="An Offer You Can't Refuse";
 const wheels=["Wheel of Fortune","Windfall"];
@@ -3407,9 +3550,16 @@ function exhaustive(p,lucky,deadline,stats) {
 }
 // After a refill: a quick look for a guaranteed win with the cards that came.
 function afterwards(p,ms=700) {
-  const end=performance.now()+ms, stats={nodes:0,scale:1};
-  return combo.opening(p,performance.now()+ms*0.4) || hunt(p,false,end,stats);
+  const start=performance.now(), stats={nodes:0,scale:1}, sure=x=>x && (x.line.at(-1).kind!=="pass" || x.proof)?x:null;
+  return combo.opening(p,start+ms*0.2) || sure(combo.setup(p,false,start+ms*0.35,canonical,stats,true)) ||
+    sure(gather(p,start+ms*0.65,canonical,stats)) || hunt(p,false,start+ms,stats);
 }
+// The same for a line that still needs luck.
+function another(p,ms=700) {
+  const start=performance.now(), stats={nodes:0,scale:1,moves:luck.moves};
+  return combo.setup(p,true,start+ms*0.5,canonical,stats,true) || hunt(p,true,start+ms,stats);
+}
+const quick={afterwards,another,chance:(p,line)=>adapted(p,line,x=>afterwards(x,250),12,performance.now()+700,x=>another(x,250))};
 // A gamble that works whatever Consultation exiles beats one that needs the right cards to survive or blind draws.
 function solve(p,ms=3000) {
   luck.careful=false;
@@ -3505,6 +3655,14 @@ function search(p,ms) {
     const late=fortune.search(p,false,performance.now()+ms*0.12,canonical,stats,hunt,true);
     if(late) return success(late,false);
     if(!lucky) lucky=real(fortune.search(p,true,performance.now()+ms*0.06,canonical,stats,hunt,true));
+    // A card tutored to the top before or during the extra turn, and Jeska's Will or Probe to get it.
+    const top=fortune.onTop(p,false,performance.now()+ms*0.12,canonical,stats,hunt,quick);
+    if(top) return success(top,false);
+    const odds=lucky?quick.chance(p,lucky.line):0;
+    if(odds<0.25) {
+      const found=real(fortune.onTop(p,true,performance.now()+ms*0.15,canonical,stats,hunt,quick));
+      if(found && (!lucky || quick.chance(p,found.line)>odds)) lucky=found;
+    }
   }
   if(lucky) return success(lucky,true);
   if(second.complete) {
@@ -3516,24 +3674,36 @@ function search(p,ms) {
   }
   return done("UNSURE","Search budget exhausted without a proof");
 }
-module.exports={solve,careful,exhaustive,canonical,afterwards};
+module.exports={solve,careful,exhaustive,canonical,afterwards,another};
 
 
 
 };
 mods["./chance"]=function(module,require){"use strict";
 // How often a gamble gets there. Two counts on shuffled libraries, the better one wins:
-// played exactly as written, and played up to the first lucky step and then solved again with the cards that really came.
+// played exactly as written, and played up to each lucky step and then solved again with the cards that really came.
 const e=require("./engine"),refill=require("./refill"),{C,P}=e;
 function random(seed) {
   return ()=>{seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;};
 }
+const reveals=["Reality Scramble","Polymorph","Transmogrify"];
 function mix(a,rnd) {a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
 // The same move with the cards that are really there, or null if it misses.
-function real(s,m,order) {
+function real(s,m,order,rnd) {
   if(m.kind==="resolve" && [C,P].includes(m.n) && m.find) {
     const i=order.indexOf(m.find);
     return i<(m.n===C?6:0)?null:{...m,skip:order.slice(0,i)};
+  }
+  if(m.n==="Gamble" && m.kind==="resolve" && m.discard) {           // the discard is random, not the one we'd like
+    if(m.find && !s.library.includes(m.find)) return null;
+    const pool=s.hand.concat(m.find?[m.find]:[]);
+    return {...m,discard:pool[Math.floor(rnd()*pool.length)]};
+  }
+  // Revealed from the top, not chosen.
+  if(m.kind==="resolve" && m.n==="Ad Nauseam" && m.find) return order[0]===m.find?m:null;
+  if(m.kind==="resolve" && reveals.includes(m.n) && m.find && !s.top.length) {
+    const legal=new Set([...e.moves(s,true)].filter(x=>x.kind==="resolve" && x.find).map(x=>x.find)),find=order.find(n=>legal.has(n));
+    return find?{...m,find}:null;
   }
   if(m.take?.length) return m.take.length>order.length?null:{...m,take:order.slice(0,m.take.length)};
   return m.find && !order.includes(m.find)?null:m;
@@ -3549,7 +3719,7 @@ function written(p,line,tries=200,deadline=Infinity) {
     try {
       for(const old of line) {
         order=sorted(s,order);
-        const m=real(s,old,order);
+        const m=real(s,old,order,rnd);
         if(!m) throw 0;
         s=e.applyMove(s,m);
         if(s.lost) throw 0;
@@ -3561,21 +3731,34 @@ function written(p,line,tries=200,deadline=Infinity) {
   }
   return k?wins/k:0;
 }
-function adapted(p,line,search,tries=24,deadline=Infinity) {
-  let s=e.initial(p,true),i=0;
-  for(;i<line.length;i++) {const t=e.applyMove(s,line[i]);if(t.random.length>s.random.length || t.win) break;s=t;}
-  const m=line[i],rnd=random(11);
-  if(!m) return 0;
-  let wins=0,k=0;
-  for(;k<tries && performance.now()<deadline;k++) {
-    try {
-      let t;
-      if(/refill/.test(e.applyMove(s,m).win||"")) t=refill.deal(s,m,rnd);
-      else {const x=real(s,m,sorted(s,mix(s.library,rnd)));t=x && e.applyMove(s,x);}
-      if(t && !t.lost && (t.win || search({state:t}))) wins++;
-    } catch {}
+// enough = stop after this many wins (to know it is at least enough/tries).
+// search(position) -> a guaranteed line or null; gamble(position) -> a lucky line or null, for when the first lucky step isn't the last one.
+function adapted(p,line,search,tries=24,deadline=Infinity,gamble=null,deep=4,enough=Infinity) {
+  const rnd=random(11),start=e.initial(p,true);
+  // Play up to the next lucky step, with what really happens there.
+  function next(s,line) {
+    for(const m of line) {
+      const t=e.applyMove(s,m);
+      if(t.random.length===s.random.length && !t.win) {s=t;continue;}
+      if(/refill/.test(t.win||"")) return refill.deal(s,m,rnd);
+      if(m.n==="Ad Nauseam" && m.find) return refill.deal(s,{kind:"resolve",n:m.n,refill:true},rnd);
+      const x=real(s,m,sorted(s,mix(s.library,rnd)),rnd);
+      return x && e.applyMove(s,x);
+    }
+    return null;
   }
-  return k?wins/k:0;
+  function wins(s,line,left) {
+    const t=next(s,line);
+    if(!t || t.lost) return false;
+    if(t.win) return true;
+    if(search({state:t})) return true;
+    if(!left || !gamble || performance.now()>=deadline) return false;
+    const more=gamble({state:t});
+    return !!more && wins(e.initial({state:t},true),more.line,left-1);
+  }
+  let won=0,k=0;
+  for(;k<tries && performance.now()<deadline;k++) try {if(wins(start,line,deep) && ++won>=enough) return won/tries;} catch {}
+  return k?won/k:0;
 }
 module.exports={written,adapted};
 
@@ -3585,5 +3768,5 @@ onmessage=({data:{key,state,ms,deck}})=>{let r;load("./engine").setup(deck);try{
   // The loss proofs were written for a fresh end step: do not trust them after an unusual main phase.
   if(r.verdict.startsWith("NO")&&(r.verdict!=="NO"||state.flash||state.rain||state.will||state.debt||state.playable.length||state.future||state.down?.length)) r={...r,verdict:"UNSURE"};
   // Same measure as chance-run.js, with less time.
-  let cope=false;if(r.verdict==="LUCK"&&!r.careful){const c=load("./chance"),p={id:key,state},t=performance.now();cope=(c.written(p,r.line,60,t+800)||0)<0.25&&c.adapted(p,r.line,x=>load("./solver").afterwards(x,500),12,t+4000)<0.25;}
+  let cope=false;if(r.verdict==="LUCK"&&!r.careful){const c=load("./chance"),p={id:key,state},t=performance.now();cope=(c.written(p,r.line,60,t+800)||0)<0.25&&c.adapted(p,r.line,x=>load("./solver").afterwards(x,1000),12,t+14000,x=>load("./solver").another(x,1000),4,3)<0.25;}
   postMessage({key,verdict:r.verdict,reason:r.reason,line:r.line||[],random:r.random||[],cope});};

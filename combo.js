@@ -389,6 +389,8 @@ function options(s,balanced,moves=e.moves) {
       else if(e.tutors.includes(n)) rank=80;
       else if(n==="Grim Monolith" || n==="Mana Vault" || n==="Sol Ring") rank=68;
       else if(n==="Culling the Weak" || n==="Dark Ritual") rank=82;
+      // Jeska's Will gets the piece a tutor put on top.
+      else if(n==="Jeska's Will" && balanced && m.mode==="both" && missing.some(x=>s.top.includes(x))) rank=89;
       else if(n==="Gitaxian Probe") rank=55;
       else rank=62;
     } else if(m.kind==="led") {
