@@ -378,7 +378,9 @@ function won(){
 }
 const played=()=>store.get("played",[]);
 if(!store.get("played",null)) store.set("played",store.get("solved",[]));      // wins from before this count existed
-function solution(){return E.describe(board.line,pos,board.verdict==="LUCK").split(/\n\n|(?<=\.) (?=[A-Z])/).filter(Boolean);}
+// A line that looks at its first draw (board.sees) is exact once that card is fixed, so it needs no luck mode.
+const lucky=()=>board.verdict==="LUCK"&&!board.sees,seat0=()=>board.sees?{...pos,sees:board.sees}:pos;
+function solution(){return E.describe(board.line,seat0(),lucky()).split(/\n\n|(?<=\.) (?=[A-Z])/).filter(Boolean);}
 function answer(){
   const a=$("answer"),v=board.verdict,k=[];
   if(over){
@@ -399,7 +401,8 @@ function answer(){
     if(has){
       if(hints>0) k.push(p((v!=="LUCK"?"It wins ":board.cope?"If everything goes right, it wins ":"With luck, it wins ")+winText(board.reason)+"."));
       if(hints>1){const c=[...new Set(board.line.filter(m=>m.kind==="cast").map(m=>short(m.n)))];k.push(p("First spells: "+c.slice(0,3).join(", ")+"."));}
-      if(v==="LUCK"&&hints>1) k.push(p("It needs luck here: "+board.random.map(x=>x.replace(" -> possible win after random refill (conditional)"," into a good refill").replace(/ -> /g," hitting ")).join("; ")+"."));
+      if(board.sees&&hints>1) k.push(p(`This line draws ${short(board.sees)}. ${board.good===board.of?"Every other draw wins too.":`${board.good} of ${board.of} draws win.`}`));
+      else if(v==="LUCK"&&hints>1) k.push(p("It needs luck here: "+board.random.map(x=>x.replace(" -> possible win after random refill (conditional)"," into a good refill").replace(/ -> /g," hitting ")).join("; ")+"."));
       if(hints<2) k.push(el("button",{textContent:hints?"Another hint":"Give me a hint",onclick:()=>{hints++;render();}}));
       if(hints<3) k.push(el("button",{textContent:v==="WIN"?"Show the line":"Show the gamble",onclick:()=>{hints=3;render();}}));
       else {
@@ -412,14 +415,14 @@ function answer(){
   a.replaceChildren(...k);
 }
 const say2=i=>say(board.line[i-1],walk.states[i-1],walk.states[i]);
-function startWalk(){const states=[E.initial(pos,board.verdict==="LUCK")];for(const m of board.line)states.push(E.applyMove(states.at(-1),m));walk={i:0,states};render();}
+function startWalk(){const states=[E.initial(seat0(),lucky())];for(const m of board.line)states.push(E.applyMove(states.at(-1),m));walk={i:0,states};render();}
 
 // ---------- before Necropotence: the pile is really random, so the solver looks at it here, in the background
 let worker=null;
 function check(){
   stop();
   const key=String(Math.random()),{seed,adn,opp,loot,...state}=s;
-  Object.assign(board,{verdict:"WAIT",reason:"",line:[],random:[]});pos={id:board.id,state};shown=null;hints=0;
+  Object.assign(board,{verdict:"WAIT",reason:"",line:[],random:[],sees:undefined});pos={id:board.id,state};shown=null;hints=0;
   // "no win" is only proven for the trainer's own two decks, and without the opponents' cards.
   const own=board.own||[...s.hand,...s.library].some(n=>E.omitted.includes(n));
   const end=r=>{stop();Object.assign(board,own&&r.verdict==="NO"?{...r,verdict:"UNSURE"}:r);render();};

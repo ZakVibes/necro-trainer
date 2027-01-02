@@ -155,7 +155,7 @@ function initial(p, lucky=false) {
   // A position met during real play (the app's before-Necropotence boards): the library order is unknown again.
   if(p.state) {
     const s=clone(p.state);
-    Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null,triggers:false,maybe:[],next:null,pool:null,iffy:[],exiled:false});
+    Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null,triggers:false,maybe:[],next:null,pool:null,iffy:[],exiled:false,sees:p.sees});
     // Cards face down in exile: nobody has seen them, so what is left in the library isn't known either.
     if(s.down.some(n=>n!==blank)) {s.pool=s.library.concat(s.down);s.down=s.down.map(()=>blank);s.unknown=s.library.length;s.library=[];}
     return s;
@@ -182,7 +182,7 @@ function initial(p, lucky=false) {
     flash:false, rain:false, will:false, win:null, lost:false, random:[], gaps:[], serial:0,
     ...(p.foe?{foe:[].concat(p.foe),theirs:0}:{}),
     // Their turn, with their Oracle trigger waiting to resolve: s.race ends if that player loses first.
-    ...(p.race?{race:true,away:true}:{})};
+    ...(p.race?{race:true,away:true}:{}), ...(p.sees?{sees:p.sees}:{})};
 }
 const size = s => s.library.length+s.unknown;
 // After an unseen draw the library is no longer known, but each card that was in it is now either still there or one of
@@ -286,7 +286,7 @@ function* abilities(s,quick=false,want=null) {
   if(has(s,H)) for(const discard of unique(s.hand)) yield {kind:"horn",n:H,discard};
   if(has(s,N) && s.life>1 && size(s)) {
     if(s.lucky && !s.top.length) yield {kind:"necro",n:N,take:[]};          // face down: usually we don't care which
-    for(const take of outcomes(s,1,quick,want?.take)) if(take.length || !s.lucky) yield {kind:"necro",n:N,take};
+    for(const take of outcomes(s.sees?{...s,sees:null}:s,1,quick,want?.take)) if(take.length || !s.lucky) yield {kind:"necro",n:N,take};
   }
   if(slow(s) && has(s,M)) for(const target of s.board.filter(isCreature)) {
     if(target!==s.mantle) for(const pay of payments(s.mana,"1")) yield {kind:"equip",n:M,target,pay};
@@ -597,6 +597,8 @@ function* outcomes(s,count,quick,want) {
     yield fixed.concat(s.library.filter(n=>!fixed.includes(n)));
     return;
   }
+  // seen.js looks at the card: the first unseen draw is this one.
+  if(left===1 && s.sees && !s.lucky && !s.unknown && s.library.includes(s.sees)) {yield fixed.concat(s.sees); return;}
   if(!left || !s.lucky) {yield fixed; return;}
   const pool=s.library.filter(n=>!fixed.includes(n));
   if(left===pool.length) {yield fixed.concat(pool);return;}

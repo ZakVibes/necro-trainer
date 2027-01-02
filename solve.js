@@ -157,7 +157,7 @@ function initial(p, lucky=false) {
   // A position met during real play (the app's before-Necropotence boards): the library order is unknown again.
   if(p.state) {
     const s=clone(p.state);
-    Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null,triggers:false,maybe:[],next:null,pool:null,iffy:[],exiled:false});
+    Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null,triggers:false,maybe:[],next:null,pool:null,iffy:[],exiled:false,sees:p.sees});
     // Cards face down in exile: nobody has seen them, so what is left in the library isn't known either.
     if(s.down.some(n=>n!==blank)) {s.pool=s.library.concat(s.down);s.down=s.down.map(()=>blank);s.unknown=s.library.length;s.library=[];}
     return s;
@@ -184,7 +184,7 @@ function initial(p, lucky=false) {
     flash:false, rain:false, will:false, win:null, lost:false, random:[], gaps:[], serial:0,
     ...(p.foe?{foe:[].concat(p.foe),theirs:0}:{}),
     // Their turn, with their Oracle trigger waiting to resolve: s.race ends if that player loses first.
-    ...(p.race?{race:true,away:true}:{})};
+    ...(p.race?{race:true,away:true}:{}), ...(p.sees?{sees:p.sees}:{})};
 }
 const size = s => s.library.length+s.unknown;
 // After an unseen draw the library is no longer known, but each card that was in it is now either still there or one of
@@ -288,7 +288,7 @@ function* abilities(s,quick=false,want=null) {
   if(has(s,H)) for(const discard of unique(s.hand)) yield {kind:"horn",n:H,discard};
   if(has(s,N) && s.life>1 && size(s)) {
     if(s.lucky && !s.top.length) yield {kind:"necro",n:N,take:[]};          // face down: usually we don't care which
-    for(const take of outcomes(s,1,quick,want?.take)) if(take.length || !s.lucky) yield {kind:"necro",n:N,take};
+    for(const take of outcomes(s.sees?{...s,sees:null}:s,1,quick,want?.take)) if(take.length || !s.lucky) yield {kind:"necro",n:N,take};
   }
   if(slow(s) && has(s,M)) for(const target of s.board.filter(isCreature)) {
     if(target!==s.mantle) for(const pay of payments(s.mana,"1")) yield {kind:"equip",n:M,target,pay};
@@ -599,6 +599,8 @@ function* outcomes(s,count,quick,want) {
     yield fixed.concat(s.library.filter(n=>!fixed.includes(n)));
     return;
   }
+  // seen.js looks at the card: the first unseen draw is this one.
+  if(left===1 && s.sees && !s.lucky && !s.unknown && s.library.includes(s.sees)) {yield fixed.concat(s.sees); return;}
   if(!left || !s.lucky) {yield fixed; return;}
   const pool=s.library.filter(n=>!fixed.includes(n));
   if(left===pool.length) {yield fixed.concat(pool);return;}
@@ -3207,12 +3209,53 @@ function gather(p,deadline,key,stats={nodes:0},starts=null) {
 module.exports={gather};
 
 };
+mods["./seen"]=function(module,require){"use strict";
+// A win that looks at the card Borne (or Probe, or a Star) draws before going on, as a player does.
+// p.sees = the card that draw turns out to be; the engine then deals exactly that one. Everything else stays guaranteed.
+// The line is written for one dull draw, and every other card in the library is checked: the same line, or one of its own.
+const e=require("./engine"),{gather}=require("./gather"),{shorten}=require("./shorten");
+const {W,B,L,F,O,C,P,V,G,J}=e;
+const draws=[W,"Gitaxian Probe","Chromatic Star"];
+const busy=new Set([B,L,F,O,C,P,W,V,G,J,...e.tutors,...e.refills,"Dark Ritual","Cabal Ritual","Seething Song","Pyretic Ritual","Culling the Weak","Rain of Filth"]);
+const dull=n=>busy.has(n) || e.isArtifact(n)?9:e.isLand(n)?3:e.color(n).includes("U")?2:e.isCreature(n)?1:0;
+const real=x=>x && (x.line.at(-1).kind!=="pass" || x.proof)?x:null;
+const wins=(p,line)=>{try{const w=e.replay(p,line,false).win;return !w.includes("refill");}catch{return false;}};
+// The line for `was`, played when `is` was drawn instead. Only the draw itself and escape fuel may mention the card.
+const swap=(line,was,is)=>line.map(m=>({...m,
+  ...(m.take?.length===1 && m.take[0]===was?{take:[is]}:{}),
+  ...(m.fuel?.includes(was)?{fuel:m.fuel.map(n=>n===was?is:n).sort()}:{})}));
+function seen(p,deadline,key) {
+  const s=e.initial(p);
+  if(s.unknown || s.top.length || s.next || s.foe?.length || !draws.some(n=>s.hand.includes(n) || e.has(s,n))) return null;
+  const cards=[...new Set(s.library)].sort((a,b)=>dull(a)-dull(b)),now=()=>performance.now(),begin=now();
+  let first=null,sees=null;
+  for(const n of cards.slice(0,2)) {
+    first=real(gather({...p,sees:n},Math.min(deadline,now()+(deadline-begin)*0.25),key));
+    if(first) {sees=n;break;}
+  }
+  if(!first) return null;
+  first=shorten({...p,sees},first,false,Math.min(deadline,now()+500));
+  if(!wins({...p,sees},first.line)) return null;
+  if(wins(p,first.line)) return {line:first.line,good:cards.length,of:cards.length};         // never needed to look
+  let good=1;const open=[],bad=[];
+  for(const n of cards) if(n!==sees) {if(wins({...p,sees:n},swap(first.line,sees,n))) good++;else open.push(n);}
+  for(const n of open) {
+    const left=deadline-now();
+    const x=left>0 && real(gather({...p,sees:n},now()+Math.max(300,left/3),key));
+    if(x && wins({...p,sees:n},x.line)) good++;else bad.push(n);
+  }
+  return {line:first.line,sees,good,of:cards.length,bad,own:open.length};
+}
+module.exports={seen};
+
+};
 mods["./solver"]=function(module,require){"use strict";
 const e=require("./engine");
 const endStep=require("./end-step");
 const combo=require("./combo");
 const fortune=require("./fortune");
 const {gather}=require("./gather");
+const {seen}=require("./seen");
 const {prefer,shorten}=require("./shorten");
 const refill=require("./refill");
 const luck=require("./luck");
@@ -3615,7 +3658,12 @@ const quick={afterwards,another,chance:(p,line)=>adapted(p,line,x=>afterwards(x,
 // A gamble that works whatever Consultation exiles beats one that needs the right cards to survive or blind draws.
 function solve(p,ms=3000) {
   luck.careful=false;
+  // Piles met in real play: also lines that look at what Borne draws. Stored boards keep fixed lines (the tools that check those don't know p.sees).
+  const look=p.state?seen(p,performance.now()+ms*0.25,canonical):null;
+  const shown=v=>({id:p.id,verdict:v,reason:e.replay({...p,sees:look.sees},look.line,false).win,line:look.line,sees:look.sees,good:look.good,of:look.of,random:[]});
+  if(look && look.good===look.of) return shown("WIN");
   const r=search(p,ms);
+  if(look && ["LUCK","UNSURE"].includes(r.verdict) && look.good>=look.of/2) return shown("LUCK");
   return ["LUCK","UNSURE"].includes(r.verdict)?careful(p,r,ms):r;
 }
 function careful(p,r,ms) {
@@ -3726,7 +3774,7 @@ function search(p,ms) {
   }
   return done("UNSURE","Search budget exhausted without a proof");
 }
-module.exports={solve,careful,exhaustive,canonical,afterwards,another};
+module.exports={solve,seen,careful,exhaustive,canonical,afterwards,another};
 
 
 
@@ -3820,5 +3868,5 @@ onmessage=({data:{key,state,ms,deck}})=>{let r;load("./engine").setup(deck);try{
   // The loss proofs were written for a fresh end step: do not trust them after an unusual main phase.
   if(r.verdict.startsWith("NO")&&(r.verdict!=="NO"||state.flash||state.rain||state.will||state.debt||state.playable.length||state.future||state.down?.length)) r={...r,verdict:"UNSURE"};
   // Same measure as chance-run.js, with less time.
-  let cope=false;if(r.verdict==="LUCK"&&!r.careful){const c=load("./chance"),p={id:key,state},t=performance.now();cope=(c.written(p,r.line,60,t+800)||0)<0.25&&c.adapted(p,r.line,x=>load("./solver").afterwards(x,1000),12,t+14000,x=>load("./solver").another(x,1000),4,3)<0.25;}
-  postMessage({key,verdict:r.verdict,reason:r.reason,line:r.line||[],random:r.random||[],cope});};
+  let cope=false;if(r.verdict==="LUCK"&&!r.careful&&!r.sees){const c=load("./chance"),p={id:key,state},t=performance.now();cope=(c.written(p,r.line,60,t+800)||0)<0.25&&c.adapted(p,r.line,x=>load("./solver").afterwards(x,1000),12,t+14000,x=>load("./solver").another(x,1000),4,3)<0.25;}
+  postMessage({key,verdict:r.verdict,reason:r.reason,line:r.line||[],random:r.random||[],cope,sees:r.sees,good:r.good,of:r.of});};
