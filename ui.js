@@ -204,7 +204,7 @@ function commit(next,text,more={}){
 }
 async function act(list){
   if(over||walk||busy) return; busy=true;
-  try{const m=await early(list)&&await narrow(list);if(m){const t=P.step(s,m);commit(t,say(m,s,t));}}
+  try{const m=await early(list)&&await narrow(list);if(m){const t=P.step(s,m);if(await deadly(m,t))commit(t,say(m,s,t));}}
   catch(err){console.error(err);toast("The rules engine refused that move.");}
   finally{busy=false;}
 }
@@ -218,6 +218,20 @@ async function early(list){
   const what=short(q.n)+(q.kind==="storm"||q.kind==="allocate"?"'s storm trigger":q.kind&&q.kind!=="cast"&&!q.spell?q.kind==="oracle"||q.kind==="bauble"?"'s trigger":"'s ability":"");
   const go=await askList(what+" hasn't resolved yet",[{label:"Cast "+short(m.n)+" first",go:true}]);
   if(go?.go) warned.add(q.id);
+  return !!go?.go;
+}
+// Ask before a move that loses the game, also when it is the spell just cast that will do it. Ad Nauseam's next card stays a surprise.
+async function deadly(m,t){
+  const q=s.stack.at(-1),top=t.stack.at(-1);
+  if(m.kind==="adn"||m.n==="Ad Nauseam"||m.kind==="resolve"&&warned.has("lose"+q?.id)) return true;
+  let end=t;
+  if(!t.lost&&m.kind==="cast"&&top?.spell&&top.n===m.n){
+    const next=P.moves(t).find(x=>x.kind==="resolve");
+    if(next) try{end=P.step(t,next);}catch{return true;}
+  }
+  if(!end.lost||end.win) return true;
+  const go=await askList(short(m.n)+(end.life<=0?" would kill you":" would lose you the game"),[{label:"Do it anyway",go:true}]);
+  if(go?.go&&end!==t) warned.add("lose"+top.id);
   return !!go?.go;
 }
 function resolveTop(){

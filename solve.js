@@ -157,7 +157,7 @@ function initial(p, lucky=false) {
   // A position met during real play (the app's before-Necropotence boards): the library order is unknown again.
   if(p.state) {
     const s=clone(p.state);
-    Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null,triggers:false,maybe:[],next:null,pool:null});
+    Object.assign(s,{lucky,top:[],hidden:[],unknown:0,random:[],gaps:[],win:null,triggers:false,maybe:[],next:null,pool:null,iffy:[],exiled:false});
     // Cards face down in exile: nobody has seen them, so what is left in the library isn't known either.
     if(s.down.some(n=>n!==blank)) {s.pool=s.library.concat(s.down);s.down=s.down.map(()=>blank);s.unknown=s.library.length;s.library=[];}
     return s;
@@ -178,7 +178,7 @@ function initial(p, lucky=false) {
     board,tapped,sick:[], hand:zone(p.hand), grave:zone(p.graveyard), library:zone(p.library),
     unknown:0, hidden:[], top:[], playable:[], stack:[], mana:mana.sort(),
     ops:(p.opponents?.libraries || [91,91,91]).slice(), hands:(p.opponents?.hands || [7,7,7]).slice(),
-    drew:[0,0,0], lent:[], loan:[], maybe:[], next:null, pool:null, down:[],
+    drew:[0,0,0], lent:[], loan:[], maybe:[], next:null, pool:null, iffy:[], exiled:false, down:[],
     storm:p.storm || 0, rog:p.casts?.[0] ?? (p.rograkh_casts || 0), sil:p.casts?.[1] ?? (p.silas_casts || 0), luck:!!p.caverns_luck,
     mantle:p.mantle_on_rograkh ? R : null, chrome:p.chrome_colors || "",fellwar:p.fellwar_colors || "",
     flash:false, rain:false, will:false, win:null, lost:false, random:[], gaps:[], serial:0,
@@ -188,13 +188,22 @@ const size = s => s.library.length+s.unknown;
 // After an unseen draw the library is no longer known, but each card that was in it is now either still there or one of
 // the unseen cards in our hand: s.maybe. A tutor to hand (or to the top, then drawn: s.next) leaves us holding it both ways;
 // if it was already in hand, the tutor's card is the unseen one instead. tidy() drops this as soon as it stops being true.
+// Jeska's Will exiling unseen cards (s.exiled) is the same idea: a card that was in the library is still there or we can play
+// it from exile this turn. A card tutored to hand then may really be in exile (s.iffy): it can be cast, but nothing else
+// may be done with it, and nothing of this lasts into an extra turn.
 const mayFind = (s,n) => s.library.includes(n) || s.next===n || s.maybe.includes(n);
 const mayFindAny = s => s.library.length+s.maybe.length+(s.next?1:0)>0;
 const surely = [...topTutors,"Demonic Tutor","Demonic Counsel","Diabolic Intent","Beseech the Mirror","Wishclaw Talisman"];
+function doubtful(s,m) {
+  const x=s.iffy;
+  return [m.use,m.discard,m.bounce].some(n=>x.includes(n)) || [m.pitch,m.keep].some(a=>a?.some(n=>x.includes(n))) ||
+    ["guide","channel"].includes(m.kind) && x.includes(m.n) ||
+    m.kind==="cast" && [sevinne,"Reanimate","Noxious Revival","Mnemonic Betrayal"].includes(m.n);
+}
 function tidy(was,s,m) {
   const kept=s.ok; delete s.ok;
   const blanks=a=>a.reduce((k,n)=>k+(n===blank),0);
-  if(s.pact || blanks(s.hand)<blanks(was.hand) ||
+  if(s.pact || s.exiled && m.kind==="turn" || blanks(s.hand)<blanks(was.hand) ||
     !kept && (s.unknown!==was.unknown || s.library.length!==was.library.length || s.hidden.length!==was.hidden.length)) {
     s.maybe=[]; s.next=null;
   } else if(s.next && s.next===was.next) {
@@ -652,6 +661,8 @@ function* resolution(s,q,quick,want) {
   if(q.kind==="draw" || n===W || n==="Gitaxian Probe" || n==="Manamorphose" || q.kind==="break" || n===J && q.mode!=="mana" || q.kind==="horn") {
     const count=n===J?3:q.kind==="horn"?2:1;
     if(s.next && q.kind!=="break" && q.kind!=="horn" && n!==J) {yield {...base,take:[s.next]};return;}
+    // Both cases end with the tutored card playable from exile. Not with an unseen card in hand: the card could be that one.
+    if(s.next && n===J && !s.hand.includes(blank)) {yield {...base,take:[s.next]};return;}
     for(const take of outcomes(s,count,quick,want?.take)) yield {...base,take};
     return;
   }
@@ -725,7 +736,7 @@ function* resolution(s,q,quick,want) {
         else if(!s.hand.length) yield {...base,find,discard:find};
       } else yield {...base,find};
     }
-    if((s.maybe.length || s.next) && size(s) && !s.pact && surely.includes(n) && (n!=="Demonic Counsel" || types.size>=4))
+    if((s.maybe.length || s.next) && size(s) && !s.pact && surely.includes(n) && (n!=="Demonic Counsel" || types.size>=4 && !s.iffy.length))
       for(const find of s.next?[...s.maybe,s.next]:s.maybe) {
         if(n==="Mystical Tutor" && !instant(find) && !sorceries.includes(find)) continue;
         if(n==="Enlightened Tutor" && !isArtifact(find) && !enchantments.includes(find)) continue;
@@ -952,6 +963,7 @@ function* moves(s,quick=false,want=null) {
   const split=has(s,samut) && !free(s) && s.stack.some(q=>q.spell && !q.foe && !permanent(q.n));
   for(const m of plainMoves(s,quick,want)) {
     if(split && !["resolve","decline","foe","tap","led","treasure","guide","mantle","tower","drum","rain","relic","wall","star"].includes(m.kind)) continue;
+    if(s.iffy?.length && doubtful(s,m)) continue;
     yield m;
     if(mayBury(s,m)) yield {...m,gy:true};
   }
@@ -979,6 +991,7 @@ function clone(s) {
   for(const k of ["board","tapped","sick","hand","grave","library","hidden","top","playable","stack","mana","ops","random","gaps","kept","drew","lent","loan","maybe"])
     t[k]=s[k].slice();
   t.down=(s.down || []).slice();
+  t.iffy=(s.iffy || []).slice();
   return t;
 }
 function add(s,c,count=1) {
@@ -1125,7 +1138,12 @@ function takeCards(s,take,count,where,source) {
   const wasUnknown=s.hidden.length>0;
   const known=s.top.slice();
   if(where==="draw" && s.next) {
-    if(take[0]===s.next && count===1) {s.hand.push(s.next);s.next=null;s.unknown--;s.ok=true;return;}
+    if(take[0]===s.next && count===1) {s.hand.push(s.next);if(s.exiled) s.iffy.push(s.next);s.next=null;s.unknown--;s.ok=true;return;}
+    s.maybe.push(s.next);s.next=null;
+  }
+  if(where==="play" && s.next) {
+    if(source===J) s.ok=s.exiled=true;
+    if(source===J && take[0]===s.next) {s.playable.push(s.next);s.next=null;s.unknown-=k;return;}
     s.maybe.push(s.next);s.next=null;
   }
   for(const n of take) {
@@ -1158,7 +1176,8 @@ function takeCards(s,take,count,where,source) {
       s.hidden=[];
     } else s.grave.push(...Array(s.hidden.length-s.unknown).fill(blank));
   } else {
-    if(where==="draw" && !s.lucky) {s.maybe.push(...s.library);s.ok=true;}
+    if((where==="draw" || where==="play" && source===J) && !s.lucky) {s.maybe.push(...s.library);s.ok=true;}
+    if(where==="play" && source===J && !s.lucky) s.exiled=true;
     s.unknown+=s.library.length-rest;
     s.library=[];
     s.hidden=[];
@@ -1168,6 +1187,7 @@ function takeCards(s,take,count,where,source) {
 }
 function cast(s,m) {
   const {n,from}=m;
+  if(s.iffy.includes(n)) remove(s.iffy,n);
   if(from==="hand") remove(s.hand,card(n));
   if(from==="grave") {
     leaveGrave(s,card(n));
@@ -1315,7 +1335,7 @@ function resolve(s,m) {
         if(unsure) s.unknown--;else remove(s.library,m.find);
         if(n==="Beseech the Mirror" && q.sac && !unsure && costs[m.find] && mv(m.find)<=4)
           push(s,{kind:"free",n:m.find});
-        else s.hand.push(m.find);
+        else {s.hand.push(m.find);if(unsure && s.exiled) s.iffy.push(m.find);}
       }
       }
     if(n==="Gamble" && m.discard) {
@@ -2964,7 +2984,7 @@ const bargain="Beseech the Mirror";
 const draws=["Gitaxian Probe","Chromatic Star",X];
 const playable=new Set([B,L,O,W,V,I,A,J,"Wishclaw Talisman","Simian Spirit Guide",...rituals,...rocks,...draws,...e.tutors.filter(n=>n!=="Gamble")]);
 const has=(s,n)=>s.hand.includes(n) || s.playable.includes(n) || e.graveAccess(s) && s.grave.includes(n);
-const canDraw=s=>has(s,J) && s.board.some(x=>e.cmd.includes(x)) || [W,...draws].some(n=>has(s,n)) || [X,"Chromatic Star"].some(n=>e.has(s,n));
+const canDraw=s=>has(s,J) && (e.has(s,B) || s.board.some(x=>e.cmd.includes(x))) || [W,...draws].some(n=>has(s,n)) || [X,"Chromatic Star"].some(n=>e.has(s,n));
 const ready=s=>s.main || s.flash;
 const colour=x=>x==="C"?0:x.length;
 const quiet=s=>!s.stack.length || e.waits(s.stack.at(-1));
@@ -2991,6 +3011,13 @@ function value(s) {
   const colours=["U","B","R"].filter(c=>s.mana.some(x=>x.includes(c))).length;
   return best+(ready(s)?55:e.has(s,V)?45:0)+Math.min(12,pool)*6+colours*4+waiting+(e.has(s,B)?35:0)+Math.min(s.storm,20)+
     Math.min(s.grave.length,12)-(e.has(s,X)?6:0)-(s.life<3?4:0);
+}
+// What value() misses: with Breach out or about to arrive, tutors in the graveyard work again, and Jeska's Will is seven mana.
+function promise(s) {
+  const breach=e.has(s,B) || has(s,B) || (s.next || s.top[0])===B && canDraw(s);
+  if(!breach) return 0;
+  const again=s.grave.filter(n=>e.tutors.includes(n) && n!=="Gamble").length;
+  return 40+15*again+(s.hand.includes(J)?30:s.grave.includes(J)?15:0);
 }
 // The cheapest way to pay: colourless first, then the colour we have most of.
 function thrift(s,m) {
@@ -3084,6 +3111,17 @@ function* plays(at) {
       }
     }
   }
+  // Offer on our own Snapback, cast for free: two Treasures for one blue, and the creature stays.
+  if(s.hand.includes(offer) && s.hand.includes("Snapback")) {
+    const keep=n=>[offer,F,W,...e.tutors].includes(n);
+    const back=moves.filter(m=>m.kind==="cast" && m.n==="Snapback" && m.pitch?.length===1 && !keep(m.pitch[0]))[0];
+    if(back) {
+      const up=node(at,back),o=variants(up.s,[...e.moves(up.s,true)].filter(y=>y.kind==="cast" && y.n===offer && y.aim==="Snapback"))[0];
+      if(o) yield* settle(node(up,o),0,3);
+    }
+  }
+  // With Breach out, LED pays for a tutor or Jeska's Will in the graveyard.
+  if(e.has(s,B) && e.has(s,L)) for(const m of moves) if(m.kind==="led" && "BRU".includes(m.c)) yield node(at,m);
   for(const m of moves) {
     if(["draw","star","wish","tower"].includes(m.kind) && (!m.pay || thrift(s,m)===Math.min(...moves.filter(x=>x.kind===m.kind && x.n===m.n).map(x=>thrift(s,x)))))
       yield* settle(node(at,m));
@@ -3150,6 +3188,9 @@ function gather(p,deadline,key,stats={nodes:0},starts=null) {
         groups.set(g,n+1);beam.push(x);
         if(beam.length>=width) {more=true;break;}
       }
+      const kept=new Set(beam);
+      const late=next.filter(x=>!kept.has(x)).map(x=>[x,promise(x.s)]).filter(x=>x[1]).sort((a,b)=>b[0].value+b[1]-a[0].value-a[1]);
+      for(const [x] of late.slice(0,Math.ceil(width/3))) beam.push(x);
     }
     if(!more) break;
   }
@@ -3189,7 +3230,7 @@ function canonical(s) {
   const sorted=a=>a.slice().sort();
   return JSON.stringify([s.life,s.storm,s.rog,s.sil,s.flash,s.rain,s.will,s.pact,s.owe,s.drew,
     s.future,s.extra,s.main,s.landDrop,s.turn,s.upkeep,s.debt,s.newFetch,
-    s.mantle,s.chrome,s.luck,s.unknown,sorted(s.maybe),s.next,s.pool && sorted(s.pool),sorted(s.down),s.ops,s.mana,sorted(s.board),sorted(s.tapped),sorted(s.sick),
+    s.mantle,s.chrome,s.luck,s.unknown,sorted(s.maybe),s.next,sorted(s.iffy||[]),s.exiled,s.pool && sorted(s.pool),sorted(s.down),s.ops,s.mana,sorted(s.board),sorted(s.tapped),sorted(s.sick),
     sorted(s.hand),sorted(s.grave),sorted(s.library),sorted(s.hidden),s.top,sorted(s.playable),s.lent.map(x=>x.n+x.from).sort(),s.loan.map(x=>x.n).sort(),stack,s.foe,s.theirs]);
 }
 function lineOf(node) {
