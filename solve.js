@@ -182,7 +182,9 @@ function initial(p, lucky=false) {
     storm:p.storm || 0, rog:p.casts?.[0] ?? (p.rograkh_casts || 0), sil:p.casts?.[1] ?? (p.silas_casts || 0), luck:!!p.caverns_luck,
     mantle:p.mantle_on_rograkh ? R : null, chrome:p.chrome_colors || "",fellwar:p.fellwar_colors || "",
     flash:false, rain:false, will:false, win:null, lost:false, random:[], gaps:[], serial:0,
-    ...(p.foe?{foe:[].concat(p.foe),theirs:0}:{})};
+    ...(p.foe?{foe:[].concat(p.foe),theirs:0}:{}),
+    // Their turn, with their Oracle trigger waiting to resolve: s.race ends if that player loses first.
+    ...(p.race?{race:true,away:true}:{})};
 }
 const size = s => s.library.length+s.unknown;
 // After an unseen draw the library is no longer known, but each card that was in it is now either still there or one of
@@ -316,7 +318,7 @@ function* abilities(s,quick=false,want=null) {
         yield {kind:"station",n,sac,target};
     }
     if(n==="Chromatic Star") for(const pay of payments(s.mana,"1")) yield {kind:"star",n,pay,c:any};
-    if(n==="Wishclaw Talisman" || n===X) for(const pay of payments(s.mana,"1"))
+    if(n==="Wishclaw Talisman" && !s.away || n===X) for(const pay of payments(s.mana,"1"))
       yield {kind:n===X?"draw":"wish",n,pay};
     if(n==="Springleaf Drum") for(const target of s.board.filter(isCreature))
       if(!s.tapped.includes(target)) yield {kind:"drum",n,target,c:any};
@@ -518,12 +520,17 @@ function* casts(s,n,from,quick,want) {
     if(n==="Ragavan, Nimble Pilferer") for(const pay of payments(s.mana,"1R")) options.push({pay,dash:true});
     if(n==="Daze") for(const bounce of s.board.filter(x=>dualTypes[x]?.includes("I")))
       options.push({pay:[],bounce});
-    // Force of Negation is free only when it is NOT our turn, and this trainer is always our turn.
-    if(["Force of Will","Misdirection","Snapback","Commandeer"].includes(n) && (n!=="Force of Will" || s.life>1)) {
+    // Force of Negation is free only when it is NOT our turn.
+    if(["Force of Will","Misdirection","Snapback","Commandeer",...s.away?["Force of Negation"]:[]].includes(n) && (n!=="Force of Will" || s.life>1)) {
       const blue = s.hand.filter(x=>color(x).includes("U") && !(from==="hand" && x===n));
       for(const pitch of combinations(blue,n==="Commandeer"?2:1)) options.push({pay:[],pitch,life:+(n==="Force of Will")});
     }
   }
+  // Defense Grid: 3 more for everything we cast on their turn.
+  if(s.away && has(s,"Defense Grid")) options.splice(0,options.length,...options.flatMap(o=>{
+    const rest=s.mana.slice();for(const x of o.pay) remove(rest,x);
+    return payments(rest,"3",isCreature(n)).map(pay=>({...o,pay:o.pay.concat(pay).sort()}));
+  }));
   if(from==="grave" && flashbacks[n]) for(const target of targets(s,n)) for(const pay of payments(s.mana,cheaper(s,n,flashbacks[n]))) yield {kind:"cast",n,from,...target,pay,back:true};
   if(!options.length) return;
   const creatures = s.board.filter(isCreature);
@@ -809,7 +816,7 @@ function* resolution(s,q,quick,want) {
 // The first extra turn is the only one that can be played. A second
 // Fortune effect cannot advance past the first turn's delayed loss.
 function keepMove(s,keep) {
-  if(!s.future || s.extra || s.stack.length || !Array.isArray(keep)) return null;
+  if(!s.future || s.extra || s.away || s.stack.length || !Array.isArray(keep)) return null;
   const max=has(s,D)?5:7;
   if(keep.length!==Math.min(max,s.hand.length)) return null;
   const rest=s.hand.slice();
@@ -820,7 +827,7 @@ function keepMove(s,keep) {
   return {kind:"turn",n:s.future,keep:keep.slice()};
 }
 function* turns(s,quick,want) {
-  if(!s.future || s.extra || s.stack.length) return;
+  if(!s.future || s.extra || s.away || s.stack.length) return;
   const k=Math.min(has(s,D)?5:7,s.hand.length);
   if(want) {
     const move=keepMove(s,want.keep);
@@ -983,7 +990,7 @@ function* plainMoves(s,quick,want) {
     if(!want || want.kind==="fetch") yield* fetchMoves(s);
   }
   if(!want || want.kind==="cast") yield* casting(s,quick,want);
-  if(decked(s) && !s.stack.length && !s.extra) yield {kind:"pass",n:"deck-out"};
+  if(decked(s) && !s.stack.length && !s.extra && !s.race) yield {kind:"pass",n:"deck-out"};
 }
 function legalMoves(s) {return Array.from(moves(s));}
 function clone(s) {
@@ -1127,8 +1134,9 @@ function foeDrew(s,i,k) {
   }
   if(has(s,bowmasters) && !has(s,army)) gain(s,bowmasters,{army:true});
 }
+function foeLoses(s,i) {s.drew[i]=gone;if(!i) s.race=false;}        // a player who is out takes their trigger along
 function foeDraws(s,i) {
-  if(!s.ops[i]) s.drew[i]=gone;            // they lose
+  if(!s.ops[i]) foeLoses(s,i);
   else {s.ops[i]--;s.hands[i]++;foeDrew(s,i,1);}
   if(s.drew.every(k=>k===gone)) s.win="deck-out, immediate";
 }
@@ -1637,7 +1645,7 @@ function certificate(s) {
   if(s.hand.includes("Brain Freeze") || s.hand.includes("An Offer You Can't Refuse")) return null;
   // Final Fortune is the only omitted instant. Leave its affordability
   // to the resource bound, which also accounts for red rituals and Flare.
-  if(s.hand.includes("Final Fortune")) return null;
+  if(s.hand.includes("Final Fortune") && !s.away) return null;
   return {reason:"End step with no reachable flash, draw, tutor or mill",gaps:[...gaps]};
 }
 function wheelImpossible(s) {
@@ -1773,7 +1781,7 @@ function describe(line,position=null,lucky=false) {
   for(let i=0;i<out.length;i+=4) paragraphs.push(out.slice(i,i+4).join(" "));
   return paragraphs.join("\n\n");
 }
-const api={waits,byHand,bury,foeDrew,flashbacks,other,setup,hybrid,talismans,dorks,shock,fetchTypes,dualTypes,legendary,get any(){return any;},get cmd(){return cmd;},lands:Object.keys(landMana),idle,toEnd,describe,fortunes,keepMove,manaSource,certificate,wheelImpossible,mayBury,reply,initial,legalMoves,moves,applyMove,name,replay,size,devotion,decked,has,fast,graveAccess,
+const api={waits,byHand,bury,foeDrew,foeLoses,flashbacks,other,setup,hybrid,talismans,dorks,shock,fetchTypes,dualTypes,legendary,get any(){return any;},get cmd(){return cmd;},lands:Object.keys(landMana),idle,toEnd,describe,fortunes,keepMove,manaSource,certificate,wheelImpossible,mayBury,reply,initial,legalMoves,moves,applyMove,name,replay,size,devotion,decked,has,fast,graveAccess,
   costs,mv,isLand,isArtifact,isCreature,permanent,instant,topTutors,tutors,refills,omitted,
   R,S,O,F,B,L,N,D,V,W,A,I,T,G,M,P,C,J,H,X,Y,blank,bird,color,mayFind,mayFindAny};
 if(typeof module!=="undefined" && module.exports) module.exports=api;
@@ -1951,7 +1959,7 @@ function bound(s,withoutExtra=false) {
   if(maxMill>=s.ops.reduce((a,b)=>a+b,0)) return null;
   // The extra turn resets mana and permits sorceries. A reachable Fortune
   // must leave this proof domain, even when no other exit is reachable.
-  if(!withoutExtra && hand.includes("Final Fortune") && can("Final Fortune")) return null;
+  if(!withoutExtra && !s.away && hand.includes("Final Fortune") && can("Final Fortune")) return null;
   const gaps=[];
   return {reason:"End step exhausted by mana and mill bounds",gaps,
     proof:{mana:units.join(" ")||"none",maxMill,opponents:s.ops.slice(),possibleRituals:[...castable]}};
@@ -2945,7 +2953,7 @@ function deal(s,m,rnd) {
       if(e.has(t,e.N)) t.stack.push({kind:"discard",n,pending:true,id:++t.serial});
     }
     t.ops=t.ops.map(k=>Math.max(0,k-count));t.hands=t.hands.map(()=>count);
-    for(const i of [0,1,2]) if(s.ops[i]>=count) e.foeDrew(t,i,count);else t.drew[i]=99;
+    for(const i of [0,1,2]) if(s.ops[i]>=count) e.foeDrew(t,i,count);else e.foeLoses(t,i);
   }
   order.slice(0,count).forEach(draw);
   return t;
@@ -3231,7 +3239,7 @@ function canonical(s) {
   return JSON.stringify([s.life,s.storm,s.rog,s.sil,s.flash,s.rain,s.will,s.pact,s.owe,s.drew,
     s.future,s.extra,s.main,s.landDrop,s.turn,s.upkeep,s.debt,s.newFetch,
     s.mantle,s.chrome,s.luck,s.unknown,sorted(s.maybe),s.next,sorted(s.iffy||[]),s.exiled,s.pool && sorted(s.pool),sorted(s.down),s.ops,s.mana,sorted(s.board),sorted(s.tapped),sorted(s.sick),
-    sorted(s.hand),sorted(s.grave),sorted(s.library),sorted(s.hidden),s.top,sorted(s.playable),s.lent.map(x=>x.n+x.from).sort(),s.loan.map(x=>x.n).sort(),stack,s.foe,s.theirs]);
+    sorted(s.hand),sorted(s.grave),sorted(s.library),sorted(s.hidden),s.top,sorted(s.playable),s.lent.map(x=>x.n+x.from).sort(),s.loan.map(x=>x.n).sort(),stack,s.foe,s.theirs,s.race]);
 }
 function lineOf(node) {
   const line=[];
@@ -3477,7 +3485,7 @@ function hunt(p,lucky,deadline,stats,exits=[],onlyExits=false,end=false) {
       if(line) pass=prefer(pass,line);
     }
     if(!c.combo && c.oracle) {const line=combo.oracle(node,deadline);if(line && fine(line)) return line;}
-    if(c.decked && !s.stack.length && !s.extra) {
+    if(c.decked && !s.stack.length && !s.extra && !s.race) {
       const m={kind:"pass",n:"deck-out"};
       const proof=e.wheelImpossible(s);
       pass=prefer(pass,{line:lineOf({move:m,parent:node}),proof});
@@ -3650,7 +3658,7 @@ function search(p,ms) {
   const early=!p.foe && endStep.bound(state);
   if(early) return done(early.gaps.length?"NO*":"NO",early.reason+(early.gaps.length?" — "+early.gaps.join(", "):""),[],{proof:early.proof});
   const small=state.hand.length<=10 && e.size(state)<=10 && state.grave.length<=8;
-  const hasFortune=state.hand.some(n=>e.fortunes.includes(n));
+  const hasFortune=!state.away && state.hand.some(n=>e.fortunes.includes(n));
   const split=start+ms*(hasFortune?0.38:0.55);
   let direct;
   if(!small) {

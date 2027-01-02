@@ -24,14 +24,15 @@ function settle(s){                      // keep the whole order known; after a 
 }
 // ---- The opponents' real cards: s.opp = three of {name, lib (top first), hand, grave}. Only play.js knows them; s.ops[i] is always lib.length.
 const mixed=(a,g)=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(random(g)*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
-function seat(s,rivals,seed,foe){        // rivals = three decks {commanders, cards:[[name, l|s|p]]}
+function seat(s,rivals,seed,foe,race){   // rivals = three decks {commanders, cards:[[name, l|s|p]]}
   const g={seed:(seed^0x5bd1e995)|0};
   s.opp=rivals.map((r,i)=>{
-    const has=i?[]:[].concat(foe||[]),deck=mixed(r.cards.filter(([n])=>!has.includes(n)),g);        // the counterspells sit with the first one
-    const lib=deck.splice(0,s.ops[i]).map(x=>x[0]),hand=[...has,...deck.splice(0,Math.max(0,s.hands[i]-has.length)).map(x=>x[0])];
+    const combo=race&&!i?["Thassa's Oracle",C,P]:[],has=i?[]:[].concat(foe||[]),deck=mixed(r.cards.filter(([n])=>!has.includes(n)&&!combo.includes(n)),g);        // the counterspells sit with the first one
+    const lib=deck.splice(0,race&&!i?s.ops[1]:s.ops[i]).map(x=>x[0]),hand=[...has,...deck.splice(0,Math.max(0,s.hands[i]-has.length)).map(x=>x[0])];
+    if(race&&!i) lib.length=0;            // exiled by their Consultation
     s.ops[i]=lib.length;
     // What is left was played or milled before: early spells and fetchlands are in the graveyard, other permanents on the battlefield.
-    return {name:r.commanders.map(n=>n.split(/,| \/\//)[0]).join(" + "),lib,hand,grave:deck.filter(([n,k],j)=>k==="s"||e.fetchTypes[n]||j>=s.turn+2).map(x=>x[0])};
+    return {name:r.commanders.map(n=>n.split(/,| \/\//)[0]).join(" + "),lib,hand,grave:deck.filter(([n,k],j)=>k==="s"||e.fetchTypes[n]||j>=s.turn+2).map(x=>x[0]).concat(race&&!i?[C]:[])};
   });
   s.loot=s.opp.reduce((k,o)=>k+o.grave.length,0);
 }
@@ -54,7 +55,7 @@ function sync(s,t,m){                    // after a step the engine only has new
   t.loot=t.opp.reduce((k,o)=>k+o.grave.length,0);
   return t;
 }
-function start(p,seed,rivals){const s=e.initial(p,true);if(p.kind==="before")s.picked=false;s.seed=seed|0;s.adn=false;s.triggers=true;s.full=s.ops.map((k,i)=>k+s.hands[i]);if(rivals)seat(s,rivals,s.seed,p.foe);return settle(s);}
+function start(p,seed,rivals){const s=e.initial(p,true);if(p.kind==="before"||p.kind==="naus")s.picked=false;s.seed=seed|0;s.adn=false;s.triggers=true;s.full=s.ops.map((k,i)=>k+s.hands[i]);if(rivals)seat(s,rivals,s.seed,p.foe,p.race);return settle(s);}
 function draw(s,k){for(const n of s.top.slice(0,k)){cut(s.library,n);s.hand.push(n);}s.top=s.top.slice(k);}
 
 function moves(s){
@@ -65,6 +66,7 @@ function moves(s){
   if(s.adn) return [{kind:"adn",n:"Ad Nauseam",more:true},{kind:"adn",n:"Ad Nauseam",more:false}];
   const q=s.stack.at(-1);
   let out=[];
+  if(s.race&&!q) out.push({kind:"theirs",n:"Thassa's Oracle"});           // let their trigger resolve
   if(s.main&&(s.extra||s.picked===false)&&!q&&(s.life>1&&(e.has(s,N)||e.has(s,D))||s.down.length)) out.push({kind:"pickup",n:e.has(s,D)&&!e.has(s,N)?D:N});
   if(s.foe?.length&&e.reply(s)) out=[];            // the opponent answers before this spell can resolve
   else if(q){
@@ -119,7 +121,7 @@ function apply(s,m){
   }
   const t=e.applyMove(s,x);
   t.seed=seed.seed;
-  if(m.adn) t.adn=!t.lost&&t.library.length>0;
+  if(m.adn) {t.adn=!t.lost&&t.library.length>0;full(t);}
   if(t.win&&t.win.includes("possible refill")){
     t.win=null;
     if(m.n==="Griselbrand") draw(t,7);
@@ -130,15 +132,18 @@ function apply(s,m){
       if(kept) for(const n of old){ t.grave.push(n); if(e.has(t,N)) t.stack.push({kind:"discard",n,pending:true,id:++t.serial}); }
       if(t.ops.every(k=>k<count)) t.win="deck-out, immediate";
       t.ops=t.ops.map(k=>Math.max(0,k-count)); t.hands=t.hands.map(()=>count);
-      for(const i of [0,1,2]) if(s.ops[i]>=count) e.foeDrew(t,i,count); else t.drew[i]=99;
+      for(const i of [0,1,2]) if(s.ops[i]>=count) e.foeDrew(t,i,count); else e.foeLoses(t,i);
       draw(t,count);t.wheel=true;
     }
   }
   return settle(t);
 }
+// Before Ad Nauseam: once the last reveal is done the pile is known, and the solver looks at it.
+function full(t){if(t.away&&!t.adn&&!t.lost&&!t.stack.some(q=>q.n==="Ad Nauseam")) t.picked=true;}
 function reveal(s,more){                 // Ad Nauseam, one card at a time
   const t={...s,adn:more,library:s.library.slice(),hand:s.hand.slice(),top:s.top.slice()};
   if(more){const n=t.top[0];draw(t,1);t.life-=e.mv(n);if(t.life<=0)t.lost=true;if(!t.library.length||t.lost)t.adn=false;}
+  full(t);
   return t;
 }
 // Tainted Pact: exile the top card, then keep it or go on. No card is named, and with no two equal names it can exile everything.
@@ -201,7 +206,7 @@ const pickup=(s,k)=>{
   const least=s.down.length?0:1,most=e.has(s,N)||e.has(s,D)?s.life-1:0;
   const t=e.toEnd(s,s.top.slice(0,Math.max(least,Math.min(k??Math.max(1,s.life-8),most))));t.seed=s.seed;return t;
 };
-const step=(s,m)=>sync(s,m.hand?byHand(s,m):m.kind==="vault"?vault(s,m):m.kind==="brain"?putBack(s,m):m.kind==="pickup"?pickup(s,m.k):m.kind==="adn"?reveal(s,m.more):m.kind==="dig"?dig(s,m):m.dig?pact(s):apply(s,m),m);
+const step=(s,m)=>m.kind==="theirs"?{...s,lost:true,theirs:true}:sync(s,m.hand?byHand(s,m):m.kind==="vault"?vault(s,m):m.kind==="brain"?putBack(s,m):m.kind==="pickup"?pickup(s,m.k):m.kind==="adn"?reveal(s,m.more):m.kind==="dig"?dig(s,m):m.dig?pact(s):apply(s,m),m);
 
 // Payments: hide the ones that are strictly worse (they leave less flexible mana).
 function leftover(pool,pay){const r=pool.slice();for(const x of pay)cut(r,x);return r;}

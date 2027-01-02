@@ -75,7 +75,7 @@ const askNumber=(title,max,start,least=1)=>ask(title,(d,end)=>{
 const usable=v=>(v.lent||[]).filter(x=>E.costs[x.n]||x.from==="grasp").map(x=>x.n);        // Betrayal only casts, so no lands
 const stationTrigger=q=>q?.kind==="untap"&&q.n==="Grinding Station";
 const waiting=v=>[...(v.down||[]),...v.stack.flatMap(q=>q.cards||[])];        // face down in exile
-const onStack=q=>q.cards?short(q.n)+`: ${q.cards.length} card${q.cards.length>1?"s":""} to your hand`:q.kind==="end"?short(q.n)+(q.n===E.B?": sacrifice it":": you lose the game"):q.kind==="storm"||q.kind==="allocate"?short(q.n)+`: ${q.count} storm cop${q.count>1?"ies":"y"}`:short(q.n)+(q.copies>1?`, ${q.copies} copies`:q.copies||q.copy?", copy":q.kind&&q.kind!=="cast"?stationTrigger(q)?" (trigger)":" (ability)":"")+(q.aim?" → "+short(q.aim):q.target!==undefined&&q.n!==E.J&&q.n!=="Gitaxian Probe"?" → "+who(q.target):"");
+const onStack=q=>q.cards?short(q.n)+`: ${q.cards.length} card${q.cards.length>1?"s":""} to your hand`:q.kind==="end"?short(q.n)+(q.n===E.B?": sacrifice it":": you lose the game"):q.kind==="storm"||q.kind==="allocate"?short(q.n)+`: ${q.count} storm cop${q.count>1?"ies":"y"}`:short(q.n)+(q.copies>1?`, ${q.copies} copies`:q.copies||q.copy?", copy":q.kind&&q.kind!=="cast"?stationTrigger(q)||q.kind==="oracle"?" (trigger)":" (ability)":"")+(q.aim?" → "+short(q.aim):q.target!==undefined&&q.n!==E.J&&q.n!=="Gitaxian Probe"?" → "+who(q.target):"");
 const pointed=id=>{const q=s.stack.find(x=>x.id===id);return q?(q.foe&&!q.mine?"Opponent's ":"")+onStack(q):"";};
 const who=t=>t===0?"yourself":typeof t==="number"?"opponent "+t:short(String(t));
 const manaWord=c=>c.endsWith("*")?manaWord(c.slice(0,-1))+", creatures only":c==="CC"||c==="CCC"||c==="BB"?c:c.length>1?"any of "+c.split("").join("/"):c;
@@ -180,6 +180,7 @@ function say(m,before,after){
   if(m.kind==="necro") return `Necropotence: pay ${before.life-after.life} life`;
   if(m.kind==="turn") return "Take the extra turn, keeping "+m.keep.map(short).join(", ");
   if(m.kind==="upkeep") return "Finish upkeep and draw step";
+  if(m.kind==="theirs") return "Their Oracle trigger resolves";
   if(m.kind==="pass") return "Pass the turn: every opponent draws from an empty library";
   if(m.kind==="led") return "Crack LED for "+m.c.repeat(3);
   if(m.c) return n+" for "+manaWord(m.c)+yard;
@@ -223,7 +224,7 @@ async function early(list){
 // Ask before a move that loses the game, also when it is the spell just cast that will do it. Ad Nauseam's next card stays a surprise.
 async function deadly(m,t){
   const q=s.stack.at(-1),top=t.stack.at(-1);
-  if(m.kind==="adn"||m.n==="Ad Nauseam"||m.kind==="resolve"&&warned.has("lose"+q?.id)) return true;
+  if(m.kind==="theirs"||m.kind==="adn"||m.n==="Ad Nauseam"||m.kind==="resolve"&&warned.has("lose"+q?.id)) return true;
   let end=t;
   if(!t.lost&&m.kind==="cast"&&top?.spell&&top.n===m.n){
     const next=P.moves(t).find(x=>x.kind==="resolve");
@@ -301,6 +302,7 @@ function render(){
   $("scene").replaceChildren(el("span",{className:"deck",textContent:deckName(board)}),...(view.extra?[el("b",{textContent:view.upkeep?"Extra turn, upkeep. ":view.main?"Extra turn, main phase. ":"Extra turn, end step. "}),"You lose at the end of this turn."]:
     board.kind==="before"&&!view.picked&&!view.main?[el("b",{textContent:"Your end step, turn "+board.turn+". "})]:
     board.kind==="before"&&!view.picked?[el("b",{textContent:"Your main phase, turn "+board.turn+". "}),"You have Necropotence. Set up, then pick up your pile."]:
+    board.kind==="naus"?[el("b",{textContent:"Opponent 1's turn. "}),view.race?"Thassa's Oracle's trigger is on the stack and their library is empty. "+(view.picked?"Can you win first?":"You have Ad Nauseam."):"They drew from an empty library and are out."]:
     board.kind!=="gris"?[el("b",{textContent:"Your end step, turn "+board.turn+". "}),"Necropotence just filled your hand. Can you win before the turn ends?"]:
     [el("b",{textContent:"Your main phase, turn "+board.turn+". "}),"Griselbrand filled your hand. Can you win from here?"]));
   const seen=[];
@@ -325,14 +327,15 @@ function render(){
     ...(waiting(view).length?[` Face down (${waiting(view).length})`]:[]));
   $("opps").replaceChildren(...view.ops.map((k,i)=>el(view.opp?"button":"div",view.opp?{title:view.opp[i].name,onclick:()=>look(`${view.opp[i].name}: graveyard`,view.opp[i].grave)}:{},el("b",{textContent:k}),"Opp. "+(i+1),el("span",{textContent:" library"}))));
   $("foe").hidden=!view.foe?.length;$("foe").replaceChildren(...(view.foe?.length?[el("h3",{textContent:"Opponent"}),el("div",{},...view.foe.map(n=>cardEl(n,{strip:true})))]:[]));
-  $("goldfish").hidden=!!board.foe;
+  $("goldfish").hidden=!!board.foe||board.kind==="naus";
   $("stats").replaceChildren(...[["Life",view.life],["Storm",view.storm],["Library",E.size(view)]].map(([t,v])=>el("div",{},el("b",{textContent:v}),t)));
   $("pool").replaceChildren("Mana: ",...(view.mana.length?view.mana.map(pipEl):["none"]));
   const st=[];for(const q of view.stack.slice().reverse()){const l=st.at(-1);if(q.kind==="discard"&&l?.q.kind==="discard")l.k++;else st.push({q,k:1});}
+  if(view.race) st.push({q:{kind:"oracle",n:"Thassa's Oracle",foe:true},k:1});
   $("stack").replaceChildren(...(st.length?st.map(({q,k})=>{const u=imgUrl(q.n,"art_crop");
     const text=q.kind==="discard"?`Necropotence: exile ${k===1?short(q.n):k+" discarded cards"}`:onStack(q);
     const theirs=q.foe&&!q.mine;
-    return el("div",{className:theirs?"it foe":"it"},...(u?[el("img",{src:u,alt:""})]:[]),el("span",{textContent:text}),...(board.foe?[el("b",{className:"own",textContent:theirs?"Opponent":"You"})]:[]));}):[el("p",{textContent:"The stack is empty."})]));
+    return el("div",{className:theirs?"it foe":"it"},...(u?[el("img",{src:u,alt:""})]:[]),el("span",{textContent:text}),...(board.foe||board.race?[el("b",{className:"own",textContent:theirs?"Opponent":"You"})]:[]));}):[el("p",{textContent:"The stack is empty."})]));
   const top=s.stack.at(-1),A=[];
   if(walk) A.push(p(`Step ${walk.i} of ${board.line.length}`+(walk.i?": "+say2(walk.i):"")),
     el("div",{className:"tools"},el("button",{textContent:"Back",disabled:!walk.i,onclick:()=>{walk.i--;render();}}),
@@ -349,9 +352,9 @@ function render(){
     else if(s.brain) A.push(el("button",{textContent:"Brainstorm: put back two",onclick:()=>act(ms)}));
     else if(s.adn) A.push(el("button",{textContent:"Ad Nauseam: reveal another",onclick:()=>act(ms.filter(m=>m.more))}),el("button",{textContent:"Stop revealing",onclick:()=>act(ms.filter(m=>m.kind==="adn"&&!m.more))}));
     else if(top) A.push(el("button",{textContent:top.kind==="free"?"Beseech: cast or keep "+short(top.n):top.kind==="allocate"||top.kind==="storm"?"Aim the storm copies":top.kind==="discard"?"Let the exile triggers resolve":"Resolve "+short(top.n),onclick:resolveTop}));
-    for(const [k,t] of [["pickup","Go to your end step"],["turn","End the turn and take the extra turn"],["upkeep","Finish upkeep"],["pass","Pass the turn and deck everyone"]]){const l=ms.filter(m=>m.kind===k);if(l.length)A.push(el("button",{textContent:t,className:"plain",onclick:()=>act(l)}));}
+    for(const [k,t] of [["theirs","Let their Oracle trigger resolve"],["pickup","Go to your end step"],["turn","End the turn and take the extra turn"],["upkeep","Finish upkeep"],["pass","Pass the turn and deck everyone"]]){const l=ms.filter(m=>m.kind===k);if(l.length)A.push(el("button",{textContent:t,className:"plain",onclick:()=>act(l)}));}
     if(!s.lost&&!s.adn&&!s.dig&&!s.vault&&!s.brain&&ending()) A.push(el("button",{textContent:"Skip to the win",className:"plain",onclick:()=>{skipped=true;commit(ending(),"Breach, LED, Brain Freeze: skipped to the win");}}));
-    if(s.lost) A.push(el("p",{textContent:s.life<=0?"Lost: out of life.":"Lost: empty library draw or delayed loss trigger."}));
+    if(s.lost) A.push(el("p",{textContent:s.life<=0?"Lost: out of life.":s.race&&!s.stack.length&&s.theirs===true?"Lost: their Oracle trigger resolved.":"Lost: empty library draw or delayed loss trigger."}));
   }
   $("acts").replaceChildren(...A);
   $("undo").disabled=!past.length||!!walk;$("restart").disabled=!past.length&&!walk;$("giveup").disabled=!!shown||over||s.picked===false;
@@ -511,12 +514,13 @@ $("mine").onclick=async()=>{if(await askDeck()) fresh();};
 const BEFORE=BOARDS.filter(b=>b.before).map(b=>P.rewind(b,BOARD_NAMES));
 // The same boards against one to three opposing counterspells, with their own answers.
 const base=new Map(BOARDS.map(b=>[b.id,b])),FOES=FOE_BOARDS.map(f=>({...base.get(f.id),...f,id:f.id+"+"+f.foe.join("+").toLowerCase().replace(/ /g,"-")}));
-const pool=()=>$("kind").value==="before"?BEFORE:$("foes").value?FOES.filter(b=>b.foe.length===+$("foes").value):BOARDS;
+const LATER=["before","naus"];            // these start before the cards come: no opposing counterspell, no difficulty
+const pool=()=>$("kind").value==="before"?BEFORE:$("kind").value==="naus"?NAUS_BOARDS:$("foes").value?FOES.filter(b=>b.foe.length===+$("foes").value):BOARDS;
 // Three different decks sit at every board, always the same ones. The one with the counterspells plays them.
 for(const [n,id] of Object.entries(NecroRivals.ids)) CARD_IDS[n]??=id;
 function seats(b){
   let h=7;for(const c of b.id) h=(h*31+c.charCodeAt(0))>>>0;
-  const all=NecroRivals.decks,has=d=>(b.foe||[]).filter(f=>d.cards.some(c=>c[0]===f)).length,out=[],most=Math.max(...all.map(has));
+  const all=NecroRivals.decks,has=d=>(b.race?["Thassa's Oracle",E.C]:b.foe||[]).filter(f=>d.cards.some(c=>c[0]===f)).length,out=[],most=Math.max(...all.map(has));
   for(let k=0;out.length<3;k++){const d=all[(h+k*7)%all.length];if((out.length||has(d)===most)&&!out.some(x=>x.commanders.join()===d.commanders.join())) out.push(d);}
   return out;
 }
@@ -526,10 +530,10 @@ function load(b){
   const st=store.get("stats",{won:0,no:0,seen:[]});if(!b.own&&!st.seen.includes(b.id)){st.seen.push(b.id);store.set("stats",st);}
   if(b.own) $("deck").value="own";else if($("deck").value&&$("deck").value!==b.deck) $("deck").value=b.deck;
   $("mine").hidden=!b.own;
-  $("foes").value=b.foe?.length||"";if(b.kind==="before")$("kind").value="before";else if($("kind").value==="before")$("kind").value="";
+  $("foes").value=b.foe?.length||"";if(LATER.includes(b.kind))$("kind").value=b.kind;else if(LATER.includes($("kind").value))$("kind").value="";
   render();
 }
-function reset(cards){stop();seed=cards??(Math.random()*2**31|0);pile=null;if(board.kind==="before"){pos={...board};for(const z of["hand","graveyard","library","exile"])pos[z]=board[z].map(i=>BOARD_NAMES[i]);shown=null;hints=0;}warned=new Set();s=P.start(pos,seed,seats(board));past=[];log=[];over=skipped=false;walk=null;}
+function reset(cards){stop();seed=cards??board.seed??(Math.random()*2**31|0);pile=null;if(LATER.includes(board.kind)){pos={...board};for(const z of["hand","graveyard","library","exile"])pos[z]=board[z].map(i=>BOARD_NAMES[i]);shown=null;hints=0;}warned=new Set();s=P.start(pos,seed,seats(board));past=[];log=[];over=skipped=false;walk=null;}
 function fresh(){
   if($("deck").value==="own"&&mine){const b=dealt(Math.floor(Math.random()*1e9));if(b){load(b);scrollTo(0,0);return;}toast("Couldn't deal a board from that deck.");$("deck").value="polybrand";}
   const ok=pool().filter(b=>(!$("deck").value||b.deck===$("deck").value)&&(!$("kind").value||b.kind===$("kind").value)&&(!$("level").value||!b.level||b.level===+$("level").value));
@@ -543,19 +547,19 @@ if(!saved.v) saved.deck||="polybrand";         // "Both" used to be the default
 for(const k of picks){$(k).value=saved[k]||"";$(k).onchange=async()=>{
   if(k==="deck"&&$("deck").value==="own"&&!mine&&!await askDeck()) $("deck").value=board.own?"own":board.deck;
   if(k!=="deck"&&$("deck").value==="own"&&$(k).value&&$(k).value!=="before") $("deck").value="polybrand";
-  if(k==="foes"&&$("foes").value&&$("kind").value==="before")$("kind").value="";store.set("picks",{v:2,...Object.fromEntries(picks.map(x=>[x,$(x).value]))});fresh();};}
+  if(k==="foes"&&$("foes").value&&LATER.includes($("kind").value))$("kind").value="";store.set("picks",{v:2,...Object.fromEntries(picks.map(x=>[x,$(x).value]))});fresh();};}
 $("filters").onclick=()=>$("filters").setAttribute("aria-expanded",$("picks").classList.toggle("open"));
 $("undo").onclick=()=>{const x=past.pop();if(!x)return;s=x.s;log=x.log;over=skipped=false;if(s.picked===false){stop();shown=null;}render();};
 // Before Necropotence: replay the same pile, or the whole turn with the same or a new shuffle.
 $("restart").onclick=async()=>{
-  if(board.kind!=="before"){reset();render();return;}
-  const got=await askList("Restart",[...(s.picked&&pile?[{label:"Same pile",k:"pile"}]:[]),{label:"Main phase, same shuffle",k:"same"},{label:"Main phase, new shuffle",k:"new"}]);
+  if(!LATER.includes(board.kind)||board.seed!==undefined&&!(s.picked&&pile)){reset();render();return;}
+  const got=await askList("Restart",[...(s.picked&&pile?[{label:"Same pile",k:"pile"}]:[]),...(board.seed!==undefined?[{label:"Before Ad Nauseam",k:"same"}]:[{label:"Main phase, same shuffle",k:"same"},{label:"Main phase, new shuffle",k:"new"}])]);
   if(!got) return;
   if(got.k==="pile"){s=pile.s;log=pile.log.slice();past=pile.past.slice();warned=new Set();over=skipped=false;walk=null;}
   else reset(got.k==="same"?seed:undefined);
   render();
 };
 $("giveup").onclick=()=>{shown=true;render();};
-const byHash=()=>mine&&/^#mine-\d+$/.test(location.hash)?(board?.own&&board.id===location.hash.slice(1)?board:dealt(+location.hash.slice(6))):[...BOARDS,...FOES,...BEFORE].find(b=>b.id===decodeURIComponent(location.hash.slice(1)));
+const byHash=()=>mine&&/^#mine-\d+$/.test(location.hash)?(board?.own&&board.id===location.hash.slice(1)?board:dealt(+location.hash.slice(6))):[...BOARDS,...FOES,...BEFORE,...NAUS_BOARDS].find(b=>b.id===decodeURIComponent(location.hash.slice(1)));
 onhashchange=()=>{const b=byHash();if(b&&b!==board)load(b);};
 byHash()?load(byHash()):fresh();
